@@ -70,6 +70,70 @@
   6. Submission, once design steps 1 to 5 are done and every APPLE TRACK blocker
      is closed.
 
+## NOW 2026-12-05 — Android R8 (#348): versionCode 7, 1.1.1; Google sign-in on Android fails before R8
+
+**PR #348 (Android only).** R8 on for the release build (`minifyEnabled true`,
+`shrinkResources true`, `proguard-android-optimize.txt`), keep rules in
+`apps/frontend/android/app/proguard-rules.pro`, resource keeps in
+`res/raw/keep.xml`, versionCode 7, versionName 1.1.1. `android-build.yml`
+now also builds the unsigned release APK and runs
+`apps/frontend/scripts/check-r8-keeps.mjs`, which fails when a class named in
+`capacitor.plugins.json` (or `MainActivity`, `MessageHandler`,
+`PluginManager`) is renamed or removed in `mapping.txt`.
+- **Measured on a local unsigned build of #348's tree:** DEX 15,188,628 bytes
+  in two files before (Play's explorer read "15.2 MB" for bundle 6) and
+  3,404,368 in one after; 62.3% of classes renamed; the eight `.so` files
+  byte-identical and 16 KB aligned before and after.
+- **Proof, API 36 emulator, throwaway signing key:** cold start, sign-in
+  screen, EN/FR/AR, the Add-a-document sheet, camera permission and capture,
+  the system file picker, both uploads reaching a local fixture mock, the
+  `/auth/confirm` App Link cold and warm, and 0 `ClassNotFoundException` or
+  `PluginLoadException` in logcat. Failing control: without the plugin keep
+  rules R8 deletes the four `com.capacitorjs.plugins.*` classes, the camera
+  reports "not implemented on android" and the App Link lands on `/login`.
+- **Instrument after upload:** Play Console › App bundle explorer › bundle 7:
+  "DEX code optimization", "Obfuscation", "Total uncompressed DEX".
+- **Rule-5 fallback:** set `minifyEnabled` and `shrinkResources` to `false` in
+  `apps/frontend/android/app/build.gradle`; nothing else depends on them.
+
+**Google sign-in on Android fails with R8 on or off.** On the emulator,
+identically on #348 and on `main`: `SocialLogin.initialize` rejects
+"apple.android.redirectUrl is null or empty" (`nativePlugin` in
+`apps/frontend/src/lib/socialAuth.ts` passes the iOS Apple config on every
+platform), and with Apple left out, `login` rejects the `email`/`profile`
+scopes because `MainActivity` does not implement
+`ModifiedMainActivityForSocialLoginPlugin`. The button shows "Sign-in did
+not complete". Both lines date from #258. A fix is its own PR: Android-only
+config in `nativePlugin`, and either no scopes on Android or the activity
+interface. Its full proof needs an Android OAuth client matching the Play
+app-signing SHA-1 (Google Cloud › Credentials: the exact question is which
+SHA-1s the Android client lists). **CHECK 2026-12-12:** the fix PR exists, or
+this line says why not.
+
+**Merge order:** this board PR first (board-only: no `ios-testflight.yml`
+run), then #348. #348 touches `apps/frontend/**`, so its merge starts one
+`ios-testflight.yml` run, which takes the next run number as its build
+number (`gh run list --workflow=ios-testflight.yml --limit 1`). The iOS build
+in App Review is not changed by it.
+
+**The owner's step, after #348 merges and before any upload.** The same
+procedure as bundle 6 ("CLOSED 2026-10-26 — the Play release", step 6), in
+the main checkout only (its untracked `.env` gives the web bundle its
+Supabase URL), on `main` after `git pull`: in `apps/frontend`, `npm run build`
+then `npx cap sync android`; in `apps/frontend/android`, `.\gradlew.bat
+bundleRelease`. The bundle is
+`apps/frontend/android/app/build/outputs/bundle/release/app-release.aab`.
+Readings before upload:
+- Supabase host in the web bundle: `unzip -p app-release.aab
+  'base/assets/public/assets/*.js' | grep -o '[a-z0-9]\{20\}\.supabase\.co'
+  | sort -u | wc -l` prints 1, not 0.
+- R8 ran: `unzip -l app-release.aab` lists one `base/dex/classes.dex` of
+  about 3.4 MB and `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`.
+- The version: `bundletool dump manifest --bundle app-release.aab` reads
+  `android:versionCode="7"` and `android:versionName="1.1.1"`.
+- Play, re-read on the day: App bundle explorer, every track and draft,
+  shows no code 7 already used.
+
 ## NOW 2026-11-25 (later) — store pages for App Store Connect (#346); the resubmission is build 42
 
 **PR #346 (frontend only).** Two new public pages, for App Store Connect's
@@ -263,7 +327,7 @@ starts one `ios-testflight.yml` run under the 1.1 train. Noted, not changed:
 (`308` is the permanent form); the canonical tag covers it either way.
 
 **Play "DEX code optimization" notice, read 2026-10-28, Play's date February
-2027.** The production dashboard says "DEX code optimization is below our
+2027.** **PR exists: #348 (2026-12-05), see "NOW 2026-12-05" above.** The production dashboard says "DEX code optimization is below our
 threshold … Obfuscation (1%) … Fix by Feb 2027". The release build has
 `minifyEnabled false` (`apps/frontend/android/app/build.gradle`,
 `buildTypes.release`). The item, one native PR of its own, after the listing
