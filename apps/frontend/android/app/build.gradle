@@ -20,8 +20,8 @@ android {
         applicationId "com.scanaction.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.1"
+        versionCode 7
+        versionName "1.1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -44,8 +44,16 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // R8: shrink, optimize and obfuscate the code, then drop resources
+            // nothing references. The rules in proguard-rules.pro keep what the
+            // Capacitor bridge and Google sign-in reach by reflection, and
+            // res/raw/keep.xml keeps the resources looked up by name.
+            // proguard-android-optimize.txt, not proguard-android.txt: the
+            // latter carries -dontoptimize, which would leave Play's "DEX code
+            // optimization" low. To turn R8 off, set both flags to false.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // Sign with the upload key when it is available; otherwise leave the
             // release build unsigned (unchanged prior behaviour) rather than
             // failing the build on a machine that has no keystore.

@@ -8,6 +8,15 @@ name: Android build
 # permitted within comments" in res/values/colors.xml), and every check stayed
 # green (WORK-QUEUE, "Android build in CI").
 #
+# RELEASE AND R8 (2026-12-05). The release build runs R8 (minifyEnabled and
+# shrinkResources in app/build.gradle), and R8 is where a missing keep rule
+# breaks the app without breaking the build: Capacitor loads each plugin by the
+# class name in capacitor.plugins.json, so a renamed plugin class compiles,
+# starts, and is "not implemented on android" at runtime. The second step
+# builds the release APK (unsigned: the runner has no key.properties) and
+# scripts/check-r8-keeps.mjs fails it when any of those classes is renamed or
+# removed in mapping.txt.
+#
 # NO SECRET, NO SIGNING. A debug build signs with the debug key Gradle generates
 # on the runner. No upload keystore, no Play credential and no environment is
 # referenced, so a fork's pull request runs it with nothing to reach. The token
@@ -124,3 +133,18 @@ jobs:
           echo "BUILT $apk ($(stat -c %s "$apk") bytes)"
           # The JVM unit tests ran in the same Gradle call; show their count.
           grep -ho 'tests="[0-9]*"' app/build/test-results/testDebugUnitTest/*.xml | head -n 5
+      - name: Assemble the release APK with R8 and check its keep rules
+        working-directory: apps/frontend/android
+        run: |
+          set -eu
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          # No key.properties exists here, so app/build.gradle creates no
+          # signing config and the release APK is unsigned.
+          test ! -e key.properties || { echo "key.properties must not exist on the runner"; exit 1; }
+          bash ./gradlew --no-daemon --stacktrace assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk" || { echo "no APK at $apk"; exit 1; }
+          echo "BUILT $apk ($(stat -c %s "$apk") bytes); DEX:"
+          unzip -l "$apk" | grep -E 'classes[0-9]*\.dex$'
+          node ../scripts/check-r8-keeps.mjs app/build/outputs/mapping/release/mapping.txt app/src/main/assets/capacitor.plugins.json
