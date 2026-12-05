@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources looked up by name at runtime, which resource shrinking
+     (shrinkResources true) cannot see:
+     drawable/splash: SplashScreen.java getIdentifier(androidSplashResourceName)
+     in capacitor.config.ts; xml/config: Capacitor's Cordova config parser;
+     layout/activity_main: Capacitor's BridgeActivity. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/splash,@drawable/splash_*,@xml/config,@xml/file_paths,@layout/activity_main,@mipmap/ic_launcher*" />
