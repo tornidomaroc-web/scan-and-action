@@ -104,28 +104,40 @@ const looksCancelled = (err: unknown): boolean => {
   return /cancel/i.test(message) || /\b1001\b/.test(message);
 };
 
+/**
+ * The plugin's initialize() options for a native platform. Apple is
+ * configured on iOS only: on Android the plugin validates an Apple block as
+ * its web-redirect flow and rejects the empty redirectUrl ("apple.android.
+ * redirectUrl is null or empty"), and a rejected initialize() failed every
+ * Google sign-in on Android before any Google sheet appeared. Android offers
+ * no Apple button (socialProvidersFor) and no Apple deletion sheet
+ * (DeleteAccountModal), so it never needs the block.
+ */
+export function nativeInitOptions(platform: string, config: SocialConfig) {
+  const google = {
+    webClientId: config.googleWebClientId,
+    iOSClientId: config.googleIosClientId,
+    iOSServerClientId: config.googleWebClientId,
+    mode: 'online' as const,
+  };
+  if (platform !== 'ios') return { google };
+  // clientId is only the plugin's own switch on iOS; the bundle id is
+  // what Apple puts in the token's audience. An empty redirectUrl tells
+  // the plugin not to redirect on iOS. useProperTokenExchange makes the
+  // plugin return Apple's raw authorization code untouched (with the
+  // legacy default it is copied into accessToken and the field is empty;
+  // AppleProvider.swift:276-314); the backend exchanges it at account
+  // deletion (reauthenticateWithApple below). Sign-in reads only idToken
+  // either way.
+  return { google, apple: { clientId: APPLE_NATIVE_CLIENT_ID, redirectUrl: '', useProperTokenExchange: true } };
+}
+
 let initialized: Promise<void> | null = null;
 
-async function nativePlugin(config: SocialConfig) {
+async function nativePlugin(config: SocialConfig, platform: string) {
   const { SocialLogin } = await import('@capgo/capacitor-social-login');
   if (!initialized) {
-    initialized = SocialLogin.initialize({
-      google: {
-        webClientId: config.googleWebClientId,
-        iOSClientId: config.googleIosClientId,
-        iOSServerClientId: config.googleWebClientId,
-        mode: 'online',
-      },
-      // clientId is only the plugin's own switch on iOS; the bundle id is
-      // what Apple puts in the token's audience. An empty redirectUrl tells
-      // the plugin not to redirect on iOS. useProperTokenExchange makes the
-      // plugin return Apple's raw authorization code untouched (with the
-      // legacy default it is copied into accessToken and the field is empty;
-      // AppleProvider.swift:276-314); the backend exchanges it at account
-      // deletion (reauthenticateWithApple below). Sign-in reads only idToken
-      // either way.
-      apple: { clientId: APPLE_NATIVE_CLIENT_ID, redirectUrl: '', useProperTokenExchange: true },
-    }).catch((err) => {
+    initialized = SocialLogin.initialize(nativeInitOptions(platform, config)).catch((err) => {
       initialized = null;
       throw err;
     });
@@ -134,8 +146,8 @@ async function nativePlugin(config: SocialConfig) {
   return SocialLogin;
 }
 
-async function signInNative(provider: SocialProvider, config: SocialConfig): Promise<void> {
-  const plugin = await nativePlugin(config);
+async function signInNative(provider: SocialProvider, config: SocialConfig, platform: string): Promise<void> {
+  const plugin = await nativePlugin(config, platform);
   const nonce = await makeNonce();
   let idToken: string | null;
   try {
@@ -163,8 +175,11 @@ async function signInNative(provider: SocialProvider, config: SocialConfig): Pro
  * comes back with no code throws APPLE_NO_CODE, so the caller can tell the
  * two apart and the deletion does not proceed on either.
  */
-export async function reauthenticateWithApple(config: SocialConfig = socialConfigFromEnv()): Promise<string> {
-  const plugin = await nativePlugin(config);
+export async function reauthenticateWithApple(
+  config: SocialConfig = socialConfigFromEnv(),
+  platform: string = Capacitor.getPlatform(),
+): Promise<string> {
+  const plugin = await nativePlugin(config, platform);
   const nonce = await makeNonce();
   let code: string | undefined;
   try {
@@ -199,5 +214,5 @@ export async function signInWithSocial(
   platform: string = Capacitor.getPlatform(),
 ): Promise<void> {
   if (platform === 'web') return signInWeb(provider);
-  return signInNative(provider, config);
+  return signInNative(provider, config, platform);
 }

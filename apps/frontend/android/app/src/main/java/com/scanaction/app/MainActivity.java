@@ -1,12 +1,26 @@
 package com.scanaction.app;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginHandle;
 
-public class MainActivity extends BridgeActivity {
+import ee.forgr.capacitor.social.login.GoogleProvider;
+import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
+import ee.forgr.capacitor.social.login.SocialLoginPlugin;
+
+/**
+ * Implements ModifiedMainActivityForSocialLoginPlugin and forwards Google's
+ * authorization result (onActivityResult below): @capgo/capacitor-social-login
+ * requires both before it accepts Google scopes, and without them every
+ * Google sign-in on Android was rejected with "You CANNOT use scopes without
+ * modifying the main activity" before any Google sheet appeared.
+ */
+public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {
 
     /**
      * The largest text zoom, in percent: iOS xxxLarge (23/17 = 135.29%),
@@ -50,4 +64,33 @@ public class MainActivity extends BridgeActivity {
             Log.w(TAG, "text zoom cap not applied; the web layer's cap holds", e);
         }
     }
+
+    /**
+     * After Credential Manager returns the ID token, the plugin asks Google's
+     * AuthorizationClient for the requested scopes. When Google needs the
+     * person's consent it starts a screen with a request code in
+     * [REQUEST_AUTHORIZE_GOOGLE_MIN, REQUEST_AUTHORIZE_GOOGLE_MAX), and the
+     * result comes back here, not to the plugin: Capacitor routes only codes
+     * a plugin registered itself. Without this hand-off the sign-in waits for
+     * that result forever.
+     */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN
+                || requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX) {
+            return;
+        }
+        PluginHandle handle = getBridge().getPlugin("SocialLogin");
+        Plugin plugin = handle == null ? null : handle.getInstance();
+        if (plugin instanceof SocialLoginPlugin) {
+            ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);
+        } else {
+            Log.e("ScanActionGoogle", "Google authorization result dropped: SocialLogin plugin not loaded");
+        }
+    }
+
+    /** The plugin's marker: this activity forwards Google's results (above). */
+    @Override
+    public void IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin() {}
 }
