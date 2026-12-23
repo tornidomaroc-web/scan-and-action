@@ -38,6 +38,18 @@ export class AppleTransactionError extends Error {
   }
 }
 
+/** Only a failure to reach Apple's certificate service is worth a retry. */
+export function toVerificationError(error: unknown): AppleTransactionError {
+  const status = error instanceof VerificationException ? error.status : undefined;
+  if (status === VerificationStatus.RETRYABLE_VERIFICATION_FAILURE) {
+    return new AppleTransactionError('unavailable', 'certificate_status_unreachable');
+  }
+  return new AppleTransactionError(
+    'invalid',
+    status === undefined ? 'unreadable' : VerificationStatus[status].toLowerCase()
+  );
+}
+
 export type VerifyAppleTransaction = (signedTransaction: string, now?: Date) => Promise<VerifiedAppleTransaction>;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -85,8 +97,13 @@ export function readVerifiedPayload(
   };
 }
 
+export interface AppleVerifiers {
+  production: SignedDataVerifier;
+  sandbox: SignedDataVerifier;
+}
+
 /**
- * Build a verifier for a set of trusted roots.
+ * The library's verifiers for a set of trusted roots.
  *
  * `onlineChecks` asks Apple whether the signing certificates were revoked, and
  * judges their dates by today rather than by the date inside the payload. It is
@@ -96,15 +113,31 @@ export function readVerifiedPayload(
  * ONLY Production and Sandbox verifiers exist. The library skips the signature
  * for its Xcode and LocalTesting environments, so neither may ever be built.
  */
+export function createAppleVerifiers(rootCertificates: Buffer[], onlineChecks: boolean): AppleVerifiers {
+  return {
+    production: new SignedDataVerifier(
+      rootCertificates, onlineChecks, Environment.PRODUCTION, APPLE_BUNDLE_ID, APPLE_APP_ID
+    ),
+    sandbox: new SignedDataVerifier(rootCertificates, onlineChecks, Environment.SANDBOX, APPLE_BUNDLE_ID),
+  };
+}
+
+let sharedVerifiers: AppleVerifiers | undefined;
+
+/** The ones the server uses: Apple's root only, online checks on. */
+export function appleVerifiers(): AppleVerifiers {
+  sharedVerifiers ??= createAppleVerifiers([appleRootCertificate()], true);
+  return sharedVerifiers;
+}
+
 export function createAppleTransactionVerifier(
   rootCertificates: Buffer[],
   onlineChecks: boolean
 ): VerifyAppleTransaction {
-  const production = new SignedDataVerifier(
-    rootCertificates, onlineChecks, Environment.PRODUCTION, APPLE_BUNDLE_ID, APPLE_APP_ID
-  );
-  const sandbox = new SignedDataVerifier(rootCertificates, onlineChecks, Environment.SANDBOX, APPLE_BUNDLE_ID);
+  return transactionVerifier(createAppleVerifiers(rootCertificates, onlineChecks));
+}
 
+function transactionVerifier({ production, sandbox }: AppleVerifiers): VerifyAppleTransaction {
   return async (signedTransaction, now = new Date()) => {
     // Unverified, and used only to pick which verifier to ask. That verifier
     // then insists that the SIGNED environment is its own.
@@ -116,23 +149,12 @@ export function createAppleTransactionVerifier(
       isSandbox = claimed?.environment === Environment.SANDBOX;
       payload = await (isSandbox ? sandbox : production).verifyAndDecodeTransaction(signedTransaction);
     } catch (error) {
-      const status = error instanceof VerificationException ? error.status : undefined;
-      if (status === VerificationStatus.RETRYABLE_VERIFICATION_FAILURE) {
-        throw new AppleTransactionError('unavailable', 'certificate_status_unreachable');
-      }
-      throw new AppleTransactionError(
-        'invalid',
-        status === undefined ? 'unreadable' : VerificationStatus[status].toLowerCase()
-      );
+      throw toVerificationError(error);
     }
     return readVerifiedPayload(payload, isSandbox ? 'SANDBOX' : 'PRODUCTION', now);
   };
 }
 
-let appleVerifier: VerifyAppleTransaction | undefined;
-
-/** The production verifier: Apple's root only, online checks on. */
-export const verifyAppleTransaction: VerifyAppleTransaction = (signedTransaction, now) => {
-  appleVerifier ??= createAppleTransactionVerifier([appleRootCertificate()], true);
-  return appleVerifier(signedTransaction, now);
-};
+/** The production verifier. Built on first use, not on import. */
+export const verifyAppleTransaction: VerifyAppleTransaction = (signedTransaction, now) =>
+  transactionVerifier(appleVerifiers())(signedTransaction, now);

@@ -1,7 +1,7 @@
-import { generateKeyPairSync, randomBytes } from 'crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { KEYUTIL, KJUR } from 'jsrsasign';
-import { APPLE_BUNDLE_ID, APPLE_PRO_MONTHLY_PRODUCT_ID } from '../services/billing/apple/products';
+import { APPLE_APP_ID, APPLE_BUNDLE_ID, APPLE_PRO_MONTHLY_PRODUCT_ID } from '../services/billing/apple/products';
 
 // ============================================================================
 // A CERTIFICATE AUTHORITY FOR TESTS, SHAPED LIKE APPLE'S.
@@ -100,4 +100,39 @@ export function transactionClaims(overrides: Record<string, unknown> = {}): Reco
     environment: 'Production',
     ...overrides,
   };
+}
+
+/**
+ * A notification as the App Store sends one: a signed payload around a signed
+ * transaction and signed renewal info. `data` overrides fields of its data
+ * object; Sandbox carries no appAppleId, as Apple documents.
+ */
+export function signNotification(
+  authority: AppleTestAuthority,
+  notificationType: string,
+  transaction: Record<string, unknown> | null,
+  over: { data?: Record<string, unknown>; renewal?: Record<string, unknown>; [claim: string]: unknown } = {}
+): string {
+  const { data, renewal, ...claims } = over;
+  const environment = transaction?.environment ?? 'Production';
+  const now = Date.now();
+  return authority.sign({
+    notificationType,
+    notificationUUID: randomUUID(),
+    version: '2.0',
+    signedDate: now,
+    data: {
+      environment,
+      bundleId: APPLE_BUNDLE_ID,
+      ...(environment === 'Production' ? { appAppleId: APPLE_APP_ID } : {}),
+      ...(transaction ? { signedTransactionInfo: authority.sign(transaction) } : {}),
+      ...(renewal ? {
+        signedRenewalInfo: authority.sign({
+          originalTransactionId: transaction?.originalTransactionId, environment, signedDate: now, ...renewal,
+        }),
+      } : {}),
+      ...data,
+    },
+    ...claims,
+  });
 }

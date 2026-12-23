@@ -110,66 +110,72 @@ export async function reconcilePlan(
 export async function applyEntitlementChange(
   input: EntitlementChangeInput
 ): Promise<EntitlementChangeResult> {
+  return prisma.$transaction((tx) => applyEntitlementChangeInTransaction(tx, input));
+}
+
+/** The same mutation, for a caller whose own writes must commit or roll back with it. */
+export async function applyEntitlementChangeInTransaction(
+  tx: Prisma.TransactionClient,
+  input: EntitlementChangeInput
+): Promise<EntitlementChangeResult> {
   const { organizationId, source, status, externalId, environment, currentPeriodEnd, eventOccurredAt, mayReplace } = input;
 
-  return prisma.$transaction(async (tx) => {
-    // (a) Lock the org row. A second webhook touching the same org blocks here
-    // until we commit, so its read in step (d) sees our write: no lost update.
-    await lockOrganization(tx, organizationId);
+  // (a) Lock the org row. A second webhook touching the same org blocks here
+  // until we commit, so its read in step (d) sees our write: no lost update.
+  await lockOrganization(tx, organizationId);
 
-    // (b) Out-of-order guard. If we have already applied a NEWER event for this
-    // source, this delivery is stale (sources do not guarantee ordering). We do
-    // NOT let it overwrite the source row — otherwise a late "active" could
-    // resurrect an expired sub, or a late "expired" could kill a renewed one.
-    // We STILL fall through to recompute plan: that is idempotent and heals a
-    // plan write that an earlier crash may have skipped.
-    const existing = await tx.subscription.findUnique({
-      where: { organizationId_source: { organizationId, source } },
-      select: { status: true, externalId: true, environment: true, currentPeriodEnd: true, lastEventAt: true },
-    });
-    const isStale =
-      !mayReplace &&
-      !!eventOccurredAt &&
-      !!existing?.lastEventAt &&
-      eventOccurredAt.getTime() < existing.lastEventAt.getTime();
-
-    const isRefused = !!existing && !!mayReplace && !mayReplace(existing);
-
-    // (c) Upsert the source row, unless stale or refused. Only fields the caller actually
-    // provides are written on update, so an event that omits e.g. externalId
-    // does not wipe a previously stored value.
-    if (!isStale && !isRefused) {
-      const writeFields = {
-        status,
-        ...(externalId !== undefined ? { externalId } : {}),
-        ...(environment !== undefined ? { environment } : {}),
-        ...(currentPeriodEnd !== undefined ? { currentPeriodEnd } : {}),
-        ...(eventOccurredAt !== undefined ? { lastEventAt: eventOccurredAt } : {}),
-      };
-      await tx.subscription.upsert({
-        where: { organizationId_source: { organizationId, source } },
-        create: {
-          organizationId,
-          source,
-          status,
-          externalId: externalId ?? null,
-          ...(environment !== undefined ? { environment } : {}),
-          currentPeriodEnd: currentPeriodEnd ?? null,
-          lastEventAt: eventOccurredAt ?? null,
-        },
-        update: writeFields,
-      });
-    } else if (isStale) {
-      console.warn(
-        `[entitlement] Stale ${source} event for org ${organizationId} ` +
-          `(occurred ${eventOccurredAt?.toISOString()} <= last applied ` +
-          `${existing?.lastEventAt?.toISOString()}) — source row left unchanged, reconciling plan only.`
-      );
-    }
-
-    // (d) + (e) + (f) Read the post-write state, derive, write if it changed.
-    const { previousPlan, newPlan } = await reconcilePlan(tx, organizationId);
-
-    return { previousPlan, newPlan, applied: !isStale && !isRefused };
+  // (b) Out-of-order guard. If we have already applied a NEWER event for this
+  // source, this delivery is stale (sources do not guarantee ordering). We do
+  // NOT let it overwrite the source row — otherwise a late "active" could
+  // resurrect an expired sub, or a late "expired" could kill a renewed one.
+  // We STILL fall through to recompute plan: that is idempotent and heals a
+  // plan write that an earlier crash may have skipped.
+  const existing = await tx.subscription.findUnique({
+    where: { organizationId_source: { organizationId, source } },
+    select: { status: true, externalId: true, environment: true, currentPeriodEnd: true, lastEventAt: true },
   });
+  const isStale =
+    !mayReplace &&
+    !!eventOccurredAt &&
+    !!existing?.lastEventAt &&
+    eventOccurredAt.getTime() < existing.lastEventAt.getTime();
+
+  const isRefused = !!existing && !!mayReplace && !mayReplace(existing);
+
+  // (c) Upsert the source row, unless stale or refused. Only fields the caller actually
+  // provides are written on update, so an event that omits e.g. externalId
+  // does not wipe a previously stored value.
+  if (!isStale && !isRefused) {
+    const writeFields = {
+      status,
+      ...(externalId !== undefined ? { externalId } : {}),
+      ...(environment !== undefined ? { environment } : {}),
+      ...(currentPeriodEnd !== undefined ? { currentPeriodEnd } : {}),
+      ...(eventOccurredAt !== undefined ? { lastEventAt: eventOccurredAt } : {}),
+    };
+    await tx.subscription.upsert({
+      where: { organizationId_source: { organizationId, source } },
+      create: {
+        organizationId,
+        source,
+        status,
+        externalId: externalId ?? null,
+        ...(environment !== undefined ? { environment } : {}),
+        currentPeriodEnd: currentPeriodEnd ?? null,
+        lastEventAt: eventOccurredAt ?? null,
+      },
+      update: writeFields,
+    });
+  } else if (isStale) {
+    console.warn(
+      `[entitlement] Stale ${source} event for org ${organizationId} ` +
+        `(occurred ${eventOccurredAt?.toISOString()} <= last applied ` +
+        `${existing?.lastEventAt?.toISOString()}) — source row left unchanged, reconciling plan only.`
+    );
+  }
+
+  // (d) + (e) + (f) Read the post-write state, derive, write if it changed.
+  const { previousPlan, newPlan } = await reconcilePlan(tx, organizationId);
+
+  return { previousPlan, newPlan, applied: !isStale && !isRefused };
 }
