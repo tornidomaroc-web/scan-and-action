@@ -91,12 +91,15 @@ rather than a package. Four code PRs, squash-merged in this order:
    any merge that touches `apps/frontend/**` starts an iOS build, so that edit
    waits for a PR that spends one anyway.
 4. **iOS: the paywall**, the legal texts, and the free-tier clamp lifted for
-   builds that can sell Pro.
+   builds that can sell Pro. The privacy text says that Apple transaction ids
+   and dates of refunded purchases are kept after account deletion.
 
 PRs 1 and 2 touch no `apps/frontend/**` file and start no `ios-testflight.yml`
 run. **The switch goes on after PR 2
 is deployed and its notification addresses are entered in App Store Connect,
 and before the first sandbox purchase; not before.**
+**After launch, `APPLE_IAP_ENABLED` is not a pause switch:** turning it off
+stops renewals and refunds too.
 **CHECK 2027-01-06:** PR 2 is merged and `GET /api/version` serves it, or this
 line says why not.
 
@@ -122,6 +125,10 @@ line says why not.
   Apple subscription is bought there. Both must be true: the first workspace's
   row has lapsed, and the signed `appAccountToken` names the buyer's workspace.
   Otherwise the 409 stands.
+- **A refund ends Pro only for the period it covers.** A `REFUND` or `REVOKE`
+  ends Pro when the refunded transaction covers the current paid period. One for
+  an older period is recorded, so that transaction never grants Pro again, and
+  the current paid period stays active. `REFUND_REVERSED` works as before.
 - **Refunded.** A refunded row may move the same way, but only for a transaction
   Apple signed after the refund. The refund is remembered by Apple's original
   transaction id, apart from the workspace, so a refunded transaction never
