@@ -108,8 +108,8 @@ If all four are green, stop — the customer is live on PRO.
   service down/redeploying, or Paddle never sent (events not subscribed on the
   destination).
 - **Action:** Confirm the Paddle destination URL is `/api/webhook/paddle` on the
-  production host (a query string after it, such as `?v=2`, is fine: the route
-  matches the path only); confirm Railway is up; in Paddle,
+  production host (a query string after it is fine: the route matches the path
+  only); confirm Railway is up; in Paddle,
   check the destination is subscribed to `subscription.created` /
   `transaction.completed` and **Retry** the delivery.
 

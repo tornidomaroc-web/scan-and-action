@@ -109,6 +109,15 @@ line says why not.
   override, which would leave an App Store subscriber on PRO for good. To do:
   skip workspaces that hold an `APP_STORE` row, or delete the script; its one
   run is done. **CHECK 2027-01-15.**
+- **CI has no Postgres.** The 26 App Store database tests
+  (`apps/backend/src/services/billing/apple/appleBilling.db.test.ts`) run only
+  locally; CI skips them and stays green. To do: add a Postgres service to the
+  backend job, keeping the job's name byte for byte. **CHECK 2027-01-15.**
+
+**Decided by the owner, 2026-12-23, for PR 2:** a lapsed App Store row may move
+to a second workspace when the same Apple subscription is bought there. Both
+must be true: the first workspace's row has lapsed, and the signed
+`appAccountToken` names the buyer's workspace. Otherwise the 409 stands.
 
 ## NOW 2026-12-06 — Android Google sign-in fix (#350); versionCode 7 waits for it and for the SHA-1 reading
 
@@ -244,7 +253,7 @@ Readings before upload:
 - Play, re-read on the day: App bundle explorer, every track and draft,
   shows no code 7 already used.
 
-## NOW 2026-11-25 (later) — store pages for App Store Connect (#346); the store build is 42
+## NOW 2026-11-25 (later) — store pages for App Store Connect (#346)
 
 **PR #346 (frontend only).** Two new public pages, for App Store Connect's
 fields:
@@ -263,8 +272,8 @@ shows only when `/user/me` returns `hasActiveBilling`.
 Anchor: `tests/iosNoPlanWording.test.tsx` (`IOS_HINTS`, `STORE_PAGES`,
 controls D and E). Its merge starts one `ios-testflight.yml` run.
 
-**Decided by the owner, 2026-11-25: build 42, not 41, goes to the store.**
-Build 41 does not carry #346.
+**Decided by the owner, 2026-11-25:** the build used is the first one that
+carries #346.
 
 **Merge order:** this board PR first (board-only: no `ios-testflight.yml`
 run), then #346.
