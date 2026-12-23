@@ -4,6 +4,9 @@ import routes from './routes';
 import { errorHandler } from './middleware/errorHandler';
 import { authMiddleware } from './middleware/authMiddleware';
 import { WebhookController } from './controllers/webhookController';
+import { requireAppleIapEnabled } from './controllers/appleBillingController';
+import { createAppleNotificationHandler } from './controllers/appleNotificationController';
+import { verifyAppleNotification } from './services/billing/apple/verifyNotification';
 import { isAllowedOrigin } from './corsOrigin';
 
 const app = express();
@@ -34,6 +37,15 @@ app.post(
   '/api/webhook/paddle',
   express.raw({ type: 'application/json' }),
   WebhookController.handlePaddle
+);
+
+// App Store Server Notifications (unprotected: Apple's signature is the credential).
+// One address for Production and Sandbox; the signed payload says which it is.
+app.post(
+  '/api/webhook/apple',
+  requireAppleIapEnabled,
+  express.json({ limit: '256kb' }),
+  createAppleNotificationHandler(verifyAppleNotification)
 );
 
 // JSON bodies are small (search queries, status updates, fix actions).

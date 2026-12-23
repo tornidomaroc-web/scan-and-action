@@ -1,0 +1,198 @@
+import { Prisma } from '@prisma/client';
+import { prisma } from '../../../prismaClient';
+import { sendDiscordAlert } from '../../discordAlert';
+import { applyEntitlementChangeInTransaction, EntitlementChangeInput } from '../../entitlement/applyEntitlementChange';
+import { afterBound, APPLE_TRANSACTION_OPTIONS, bindInTransaction, BoundInTransaction } from './bindTransaction';
+import type { NotificationEffect } from './notificationEffect';
+import { isBlockedByRefund, lockAppleSubscription, readRefund, recordRefund, recordReversal } from './refunds';
+import type { VerifiedAppleNotification } from './verifyNotification';
+import { AppleTransactionError, normalizeAccountToken, readVerifiedPayload, VerifiedAppleTransaction } from './verifyTransaction';
+
+type Tx = Prisma.TransactionClient;
+
+export type NotificationOutcome =
+  /** A type that changes nothing. Nothing was written, not even the event. */
+  | 'ignored'
+  /** This notificationUUID was already handled. */
+  | 'duplicate'
+  | 'applied'
+  /** Genuine, and the stored state is already newer, or there is nothing to change. */
+  | 'unchanged'
+  /** Paid for, and no workspace could be given it. A person has been told. */
+  | 'refused';
+
+interface Handled {
+  outcome: Exclude<NotificationOutcome, 'ignored' | 'duplicate'>;
+  organizationId: string | null;
+  detail?: string;
+  bound?: { transaction: VerifiedAppleTransaction; result: BoundInTransaction };
+}
+
+/** What the handlers need of the transaction inside the notification, whatever its state. */
+interface Subject {
+  originalTransactionId: string;
+  transactionId: string;
+}
+
+/**
+ * Apply one verified notification.
+ *
+ * The event row is written in the SAME database transaction as the change. A
+ * failure rolls both back, so Apple's retry is processed; there is no claim to
+ * release and none that can be left behind.
+ */
+export async function applyAppleNotification(
+  notification: VerifiedAppleNotification,
+  now: Date = new Date()
+): Promise<NotificationOutcome> {
+  const { uuid, type, subtype, environment, effect } = notification;
+  const name = subtype ? `${type}/${subtype}` : type;
+  if (!effect) {
+    console.log(`[AppleNotification] ${name} (${uuid}, ${environment}) changes nothing here`);
+    return 'ignored';
+  }
+
+  const { originalTransactionId, transactionId } = notification.transaction ?? {};
+  if (!originalTransactionId || !transactionId) throw new Error(`${name} carries no transaction`);
+  const subject = { originalTransactionId, transactionId };
+
+  const handled = await prisma.$transaction(async (tx): Promise<Handled | null> => {
+    const claimed = await tx.webhookEvent.createMany({
+      data: [{ id: `appstore:${uuid}`, eventType: name }],
+      skipDuplicates: true,
+    });
+    if (claimed.count === 0) return null;
+    await lockAppleSubscription(tx, originalTransactionId);
+    return HANDLERS[effect](tx, notification, subject, now);
+  }, APPLE_TRANSACTION_OPTIONS);
+
+  if (!handled) {
+    console.log(`[AppleNotification] Duplicate delivery skipped: ${name} (${uuid})`);
+    return 'duplicate';
+  }
+
+  const { outcome, organizationId, detail, bound } = handled;
+  console.log(
+    `[AppleNotification] ${name} (${uuid}, ${environment}) -> org ${organizationId ?? 'none'}: ${outcome}` +
+      (detail ? ` (${detail})` : '')
+  );
+  if (bound && organizationId) await afterBound(organizationId, bound.transaction, bound.result);
+  if (outcome === 'refused') {
+    console.warn(`[AppleNotification][ALERT] Paid App Store event NOT applied: ${detail} (${uuid})`);
+    void sendDiscordAlert('Paid App Store event NOT applied: somebody paid and no workspace was given Pro.', {
+      reason: detail,
+      notification: name,
+      notification_uuid: uuid,
+      organization_id: organizationId,
+      environment,
+    }).catch(() => {});
+  }
+  return outcome;
+}
+
+type Handler = (tx: Tx, notification: VerifiedAppleNotification, subject: Subject, now: Date) => Promise<Handled>;
+
+const HANDLERS: Record<NotificationEffect, Handler> = {
+  grant: (tx, notification, _subject, now) => grant(tx, notification, now),
+  end: (tx, notification, subject) => markStoredRow(tx, notification, subject, { status: 'INACTIVE' }),
+
+  refund: async (tx, notification, subject) => {
+    // Remembered even when no workspace holds the subscription.
+    await recordRefund(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
+    const refund = await readRefund(tx, subject.originalTransactionId);
+    if (!isBlockedByRefund(refund, notification.signedAt)) {
+      return { outcome: 'unchanged', organizationId: null, detail: 'refund already reversed' };
+    }
+    return markStoredRow(tx, notification, subject, { status: 'INACTIVE' });
+  },
+
+  reverse_refund: async (tx, notification, subject, now) => {
+    await recordReversal(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
+    return grant(tx, notification, now);
+  },
+
+  billing_failure: (tx, notification, subject) => {
+    const { transaction, renewalInfo, subtype } = notification;
+    const end = subtype === 'GRACE_PERIOD' ? renewalInfo?.gracePeriodExpiresDate : transaction?.expiresDate;
+    if (!Number.isFinite(end)) throw new Error('DID_FAIL_TO_RENEW carries no end date');
+    // Only the date moves. A row that was ended or refunded is not brought back.
+    return markStoredRow(tx, notification, subject, { status: 'ACTIVE', currentPeriodEnd: new Date(end as number) });
+  },
+};
+
+/** Refusals that mean a customer was charged for something this backend cannot give. */
+const PAID_BUT_UNREADABLE = new Set(['unknown_product', 'not_a_subscription', 'incomplete']);
+
+async function grant(tx: Tx, notification: VerifiedAppleNotification, now: Date): Promise<Handled> {
+  // Apple has just said the refund no longer stands, so an old revocation date does not count.
+  const payload = notification.effect === 'reverse_refund'
+    ? { ...notification.transaction!, revocationDate: undefined }
+    : notification.transaction!;
+
+  let transaction: VerifiedAppleTransaction;
+  try {
+    transaction = readVerifiedPayload(payload, notification.environment, now);
+  } catch (error) {
+    if (!(error instanceof AppleTransactionError)) throw error;
+    const outcome = PAID_BUT_UNREADABLE.has(error.reason) ? 'refused' : 'unchanged';
+    return { outcome, organizationId: normalizeAccountToken(payload.appAccountToken), detail: error.reason };
+  }
+
+  // The workspace the purchase names, if it still exists; else the one that holds it.
+  const { appAccountToken, originalTransactionId } = transaction;
+  const named = appAccountToken
+    ? await tx.organization.findUnique({ where: { id: appAccountToken }, select: { id: true } }) : null;
+  const holder = named ?? await findHolder(tx, originalTransactionId);
+  if (!holder) {
+    return {
+      outcome: 'refused',
+      organizationId: appAccountToken,
+      detail: appAccountToken ? 'its workspace no longer exists' : 'it names no workspace and none holds it',
+    };
+  }
+
+  const result = await bindInTransaction(tx, holder.id, transaction, now, { holderNeedsNoToken: true });
+  if (result.outcome === 'bound') {
+    return { outcome: result.applied ? 'applied' : 'unchanged', organizationId: holder.id, bound: { transaction, result } };
+  }
+  // A refund that came later than this purchase: the money went back.
+  const returned = result.outcome === 'refunded' || (result.outcome === 'owned_by_other' && !result.boughtForCaller);
+  return { outcome: returned ? 'unchanged' : 'refused', organizationId: holder.id, detail: result.outcome };
+}
+
+async function findHolder(tx: Tx, originalTransactionId: string): Promise<{ id: string } | null> {
+  const row = await tx.subscription.findFirst({
+    where: { source: 'APP_STORE', externalId: originalTransactionId },
+    select: { organizationId: true },
+  });
+  return row && { id: row.organizationId };
+}
+
+/**
+ * Change the row of the workspace that holds this subscription, unless it
+ * already reflects something Apple signed later. It never creates a row, and
+ * never turns an inactive one active.
+ */
+async function markStoredRow(
+  tx: Tx,
+  notification: VerifiedAppleNotification,
+  subject: Subject,
+  change: Pick<EntitlementChangeInput, 'status' | 'currentPeriodEnd'>
+): Promise<Handled> {
+  const holder = await findHolder(tx, subject.originalTransactionId);
+  if (!holder) return { outcome: 'unchanged', organizationId: null, detail: 'no workspace holds it' };
+
+  const { environment, signedAt } = notification;
+  const { applied } = await applyEntitlementChangeInTransaction(tx, {
+    organizationId: holder.id,
+    source: 'APP_STORE',
+    eventOccurredAt: signedAt,
+    ...change,
+    mayReplace: (stored) =>
+      stored.externalId === subject.originalTransactionId &&
+      stored.environment === environment &&
+      (change.status === 'INACTIVE' || stored.status === 'ACTIVE') &&
+      (!stored.lastEventAt || signedAt.getTime() >= stored.lastEventAt.getTime()),
+  });
+  return { outcome: applied ? 'applied' : 'unchanged', organizationId: holder.id };
+}

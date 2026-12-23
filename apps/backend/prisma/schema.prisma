@@ -261,8 +261,23 @@ model GeneratedReport {
   @@index([organizationId])
 }
 
+// One row per Apple subscription that was ever refunded or revoked. It has NO
+// relation to Organization on purpose: it must outlive the workspace, or deleting
+// the account and signing up again would make a refunded purchase usable.
+model AppStoreRefund {
+  originalTransactionId String             @id
+  environment           BillingEnvironment
+  // The refunded transaction. Only its own reversal lifts the refund.
+  transactionId         String
+  // In force while refundedAt is set and later than reversedAt (refunds.ts).
+  refundedAt            DateTime?
+  reversedAt            DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+}
+
 model WebhookEvent {
-  // Source-namespaced event id, e.g. "paddle:evt_123" / "revenuecat:<id>".
+  // Source-namespaced event id, e.g. "paddle:evt_123" / "appstore:<notificationUUID>".
   // Namespacing prevents a RevenueCat event id from colliding with a Paddle one
   // on this PK (which would silently drop a paid event as a "duplicate").
   // The PK column type is unchanged (TEXT) — namespacing is done at write time.

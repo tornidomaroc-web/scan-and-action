@@ -48,7 +48,7 @@ function alertPaidButRefused(message: string, organizationId: string, transactio
  *   403  APPLE_ACCOUNT_TOKEN_MISSING: the purchase names no workspace
  *   409  APPLE_SUBSCRIPTION_OWNED: it belongs to another live workspace
  *   422  APPLE_TRANSACTION_NOT_ELIGIBLE: genuine, but expired, revoked,
- *        superseded or not one of our products
+ *        refunded since it was signed, superseded or not one of our products
  *   503  APPLE_IAP_DISABLED, or APPLE_VERIFICATION_UNAVAILABLE (retry)
  *
  * The workspace comes only from req.user. The signed transaction is never
@@ -79,6 +79,10 @@ export function createAppleTransactionHandler(verify: VerifyAppleTransaction): R
           error: 'APPLE_SUBSCRIPTION_OWNED',
           message: 'This subscription belongs to another workspace.',
         });
+      }
+      if (result.outcome === 'refunded') {
+        console.warn(`[AppleBilling] Refused for org ${organizationId}: refunded after it was signed`);
+        return res.status(422).json({ error: 'APPLE_TRANSACTION_NOT_ELIGIBLE', reason: 'refunded' });
       }
       if (result.outcome === 'no_account_token') {
         alertPaidButRefused('App Store purchase NOT applied: it names no workspace.', organizationId, transaction);
