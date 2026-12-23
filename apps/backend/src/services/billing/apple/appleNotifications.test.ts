@@ -25,7 +25,7 @@ import app from '../../../app';
 import { createAppleNotificationHandler } from '../../../controllers/appleNotificationController';
 import { createAppleTestAuthority, signNotification, transactionClaims } from '../../../testSupport/appleTestAuthority';
 import { notificationEffect } from './notificationEffect';
-import { isBlockedByRefund, refundInForce } from './refunds';
+import { isBlockedByRefund, refundCovering } from './refunds';
 import { createAppleNotificationVerifier } from './verifyNotification';
 import { AppleTransactionError } from './verifyTransaction';
 
@@ -141,13 +141,26 @@ describe('the pure rules', () => {
     const at = (ms: number) => new Date(1_800_000_000_000 + ms);
     expect([at(-1), at(0), at(1)].map((d) => isBlockedByRefund(at(0), d))).toEqual([true, true, false]);
     expect(isBlockedByRefund(null, at(-1))).toBe(false);
-    const refund = { refundedAt: at(0), reversedAt: null };
-    expect(refundInForce([])).toBeNull();
-    expect(refundInForce([{ ...refund, reversedAt: at(5) }])).toBeNull();
-    expect(refundInForce([{ ...refund, reversedAt: at(-5) }])).toEqual(at(0)); // refunded again since
-    expect(refundInForce([{ refundedAt: null, reversedAt: at(5) }])).toBeNull();
+    const refund = { refundedAt: at(0), reversedAt: null, periodEnd: at(100) };
+    const covering = (...records: Parameters<typeof refundCovering>[0]) => refundCovering(records, at(100), 'PRODUCTION');
+    expect(covering()).toBeNull();
+    expect(covering({ ...refund, reversedAt: at(5) })).toBeNull();
+    expect(covering({ ...refund, reversedAt: at(-5) })).toEqual(at(0)); // refunded again since
+    expect(covering({ ...refund, refundedAt: null, reversedAt: at(5) })).toBeNull();
     // One reversed, one not; and the latest of two that stand.
-    expect(refundInForce([refund, { refundedAt: at(3), reversedAt: at(5) }])).toEqual(at(0));
-    expect(refundInForce([{ ...refund, refundedAt: at(3) }, refund])).toEqual(at(3));
+    expect(covering(refund, { ...refund, refundedAt: at(3), reversedAt: at(5) })).toEqual(at(0));
+    expect(covering({ ...refund, refundedAt: at(3) }, refund)).toEqual(at(3));
+  });
+  it('a refund covers its own period and earlier ones, never a later one', () => {
+    const at = (ms: number) => new Date(1_800_000_000_000 + ms);
+    const days = (n: number) => at(n * 24 * 60 * 60 * 1000);
+    const refund = { refundedAt: at(0), reversedAt: null, periodEnd: days(0) };
+    const covered = (end: Date, environment: 'PRODUCTION' | 'SANDBOX') => refundCovering([refund], end, environment) !== null;
+    // Up to the shortest month it can only be the grace period of the refunded one.
+    expect([days(-30), days(0), days(16), days(28 - 1 / 24), days(31)].map((d) => covered(d, 'PRODUCTION'))).toEqual([true, true, true, false, false]);
+    expect([days(0), at(1)].map((d) => covered(d, 'SANDBOX'))).toEqual([true, false]);
+    // Without a date it cannot be told apart, so it covers.
+    expect(refundCovering([{ ...refund, periodEnd: null }], days(31), 'PRODUCTION')).toEqual(at(0));
+    expect(refundCovering([refund], null, 'PRODUCTION')).toEqual(at(0));
   });
 });

@@ -6,6 +6,8 @@ type Tx = Prisma.TransactionClient;
 export interface RefundRecord {
   refundedAt: Date | null;
   reversedAt: Date | null;
+  /** When the period it paid for ends. Null, when Apple gave no date, counts as covering any period. */
+  periodEnd: Date | null;
 }
 
 /**
@@ -21,28 +23,55 @@ export async function lockAppleSubscription(tx: Tx, originalTransactionId: strin
   );
 }
 
+/** Under the shortest month: February, one hour shorter where the clocks change. */
+const SHORTEST_PERIOD_MS = 27 * 24 * 60 * 60 * 1000;
+
 /**
- * When the latest refund still in force was made, or null when none is. Each
- * transaction's refund is lifted by its own reversal and by no other.
+ * True when refunding the period that ends at `refunded` also ends what runs until
+ * `end`: that period itself, an earlier one, or the grace period after it.
+ *
+ * A later period was paid for separately and ends at least one month after the
+ * refunded one. An end date nearer than that can only be
+ * a grace period, which nobody paid for. Sandbox squeezes a month into minutes,
+ * so there the dates are compared as they are. A missing date cannot be told
+ * apart, so it counts as covered.
  */
-export function refundInForce(records: RefundRecord[]): Date | null {
+export function refundCovers(refunded: Date | null, end: Date | null, environment: BillingEnvironment): boolean {
+  if (!refunded || !end) return true;
+  const beyond = end.getTime() - refunded.getTime();
+  return beyond <= 0 || (environment === 'PRODUCTION' && beyond < SHORTEST_PERIOD_MS);
+}
+
+/**
+ * When the period ending at `periodEnd` was refunded, or null when it was not.
+ *
+ * A refund covers the period it paid for and every earlier one, never a later
+ * one: that was paid for separately. Each transaction's refund is lifted by its
+ * own reversal and by no other.
+ */
+export function refundCovering(
+  records: RefundRecord[],
+  periodEnd: Date | null,
+  environment: BillingEnvironment
+): Date | null {
   let latest: Date | null = null;
-  for (const { refundedAt, reversedAt } of records) {
+  for (const { refundedAt, reversedAt, periodEnd: refunded } of records) {
     if (!refundedAt || (reversedAt && reversedAt.getTime() >= refundedAt.getTime())) continue;
+    if (!refundCovers(refunded, periodEnd, environment)) continue;
     latest = later(latest, refundedAt);
   }
   return latest;
 }
 
 /** Read under lockAppleSubscription, in its own statement, so it sees what the lock waited for. */
-export async function readRefundInForce(
+export function readRefunds(
   tx: Tx,
   environment: BillingEnvironment,
   originalTransactionId: string
-): Promise<Date | null> {
-  return refundInForce(await tx.$queryRaw<RefundRecord[]>(
-    Prisma.sql`SELECT "refundedAt", "reversedAt" FROM "AppStoreRefund" WHERE "originalTransactionId" = ${originalTransactionId} AND "environment" = ${environment}::"BillingEnvironment"`
-  ));
+): Promise<RefundRecord[]> {
+  return tx.$queryRaw<RefundRecord[]>(
+    Prisma.sql`SELECT "refundedAt", "reversedAt", "periodEnd" FROM "AppStoreRefund" WHERE "originalTransactionId" = ${originalTransactionId} AND "environment" = ${environment}::"BillingEnvironment"`
+  );
 }
 
 /**
@@ -58,6 +87,7 @@ interface RefundEvent {
   originalTransactionId: string;
   transactionId: string;
   environment: BillingEnvironment;
+  periodEnd: Date | null;
   at: Date;
 }
 

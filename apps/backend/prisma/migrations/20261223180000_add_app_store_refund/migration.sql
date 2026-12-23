@@ -16,6 +16,7 @@ CREATE TABLE "AppStoreRefund" (
     "environment" "BillingEnvironment" NOT NULL,
     "transactionId" TEXT NOT NULL,
     "originalTransactionId" TEXT NOT NULL,
+    "periodEnd" TIMESTAMP(3),
     "refundedAt" TIMESTAMP(3),
     "reversedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

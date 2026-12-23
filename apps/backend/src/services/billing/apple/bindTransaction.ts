@@ -8,7 +8,7 @@ import {
   StoredSourceRow,
 } from '../../entitlement/applyEntitlementChange';
 import { appStoreAccessEndsAt, isLapsedAppStoreRow } from '../../entitlement/derivePlan';
-import { isBlockedByRefund, lockAppleSubscription, readRefundInForce } from './refunds';
+import { isBlockedByRefund, lockAppleSubscription, readRefunds, refundCovering } from './refunds';
 import type { VerifiedAppleTransaction } from './verifyTransaction';
 
 export type BindResult =
@@ -20,7 +20,7 @@ export type BindResult =
   | { outcome: 'owned_by_other'; boughtForCaller: boolean }
   /** The purchase names no workspace, so nobody can be given it. */
   | { outcome: 'no_account_token' }
-  /** Apple refunded this subscription after it signed this transaction. */
+  /** Apple refunded this period after it signed this transaction. */
   | { outcome: 'refunded' };
 
 /** What the caller of bindInTransaction does once its transaction has committed. */
@@ -81,6 +81,23 @@ export function mayReplaceAppleRow(
 }
 
 /**
+ * True when Apple ended one period of a subscription and this is a later one,
+ * still running. It was paid for separately, so it counts even if Apple signed it
+ * before that ending. Only its own refund could forbid it, and that has been
+ * checked by the time a row is replaced.
+ */
+function isLaterPeriod(stored: StoredSourceRow, incoming: VerifiedAppleTransaction, now: Date): boolean {
+  return (
+    stored.status === 'INACTIVE' &&
+    stored.externalId === incoming.originalTransactionId &&
+    stored.environment === incoming.environment &&
+    !!stored.currentPeriodEnd &&
+    incoming.expiresAt.getTime() > stored.currentPeriodEnd.getTime() &&
+    incoming.expiresAt.getTime() > now.getTime()
+  );
+}
+
+/**
  * True when the workspace holding this subscription gets nothing from it any
  * more: Apple ended or refunded it, or its signed period is over.
  */
@@ -129,9 +146,12 @@ export async function bindInTransaction(
   // leaves somebody who paid without the plan, and a person has to look; unless
   // Apple has already returned the money.
   const boughtForCaller = appAccountToken === organizationId.toLowerCase();
-  const isRefunded = isBlockedByRefund(await readRefundInForce(tx, environment, originalTransactionId), signedAt);
+  const refunds = await readRefunds(tx, environment, originalTransactionId);
+  const isRefunded = isBlockedByRefund(refundCovering(refunds, expiresAt, environment), signedAt);
+  // The other workspace's own period was refunded after Apple signed this one.
+  const isOwnerRefunded = !!owner && isBlockedByRefund(refundCovering(refunds, owner.currentPeriodEnd, environment), signedAt);
 
-  if (owner && !isHolder && !(boughtForCaller && isOver(owner, now) && !isRefunded)) {
+  if (owner && !isHolder && !(boughtForCaller && isOver(owner, now) && !isRefunded && !isOwnerRefunded)) {
     return { outcome: 'owned_by_other', boughtForCaller: boughtForCaller && !isRefunded };
   }
   if (appAccountToken && !boughtForCaller) {
@@ -145,7 +165,7 @@ export async function bindInTransaction(
 
   let replacedLive = false;
   const mayReplace = (stored: StoredSourceRow) => {
-    const yes = mayReplaceAppleRow(stored, transaction, now);
+    const yes = mayReplaceAppleRow(stored, transaction, now) || isLaterPeriod(stored, transaction, now);
     replacedLive = yes && stored.externalId !== originalTransactionId &&
       stored.environment === environment && !isOver(stored, now);
     return yes;

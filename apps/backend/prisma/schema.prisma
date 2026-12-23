@@ -270,6 +270,8 @@ model AppStoreRefund {
   transactionId         String
   // The subscription it belongs to: what a new purchase is checked against.
   originalTransactionId String
+  // When the period it paid for ends. A later period is not refunded with it.
+  periodEnd             DateTime?
   // In force while refundedAt is set and later than reversedAt (refunds.ts).
   refundedAt            DateTime?
   reversedAt            DateTime?

@@ -4,7 +4,7 @@ import { sendDiscordAlert } from '../../discordAlert';
 import { applyEntitlementChangeInTransaction, EntitlementChangeInput, StoredSourceRow } from '../../entitlement/applyEntitlementChange';
 import { afterBound, APPLE_TRANSACTION_OPTIONS, bindInTransaction, BoundInTransaction } from './bindTransaction';
 import type { NotificationEffect } from './notificationEffect';
-import { isBlockedByRefund, lockAppleSubscription, readRefundInForce, recordRefund, recordReversal } from './refunds';
+import { isBlockedByRefund, lockAppleSubscription, readRefunds, recordRefund, recordReversal, refundCovering, refundCovers } from './refunds';
 import type { VerifiedAppleNotification } from './verifyNotification';
 import { AppleTransactionError, normalizeAccountToken, readVerifiedPayload, VerifiedAppleTransaction } from './verifyTransaction';
 
@@ -106,24 +106,29 @@ const HANDLERS: Record<NotificationEffect, Handler> = {
   },
 
   refund: async (tx, notification, subject) => {
+    const { environment, signedAt } = notification;
+    const periodEnd = refundedPeriodEnd(notification);
     // Remembered even when no workspace holds the subscription.
-    await recordRefund(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
-    const refundedAt = await readRefundInForce(tx, notification.environment, subject.originalTransactionId);
-    if (!isBlockedByRefund(refundedAt, notification.signedAt)) {
+    await recordRefund(tx, { ...subject, environment, periodEnd, at: signedAt });
+    const refunds = await readRefunds(tx, environment, subject.originalTransactionId);
+    if (!isBlockedByRefund(refundCovering(refunds, periodEnd, environment), signedAt)) {
       return { outcome: 'unchanged', organizationId: null, detail: 'refund already reversed' };
     }
+    // It ends the row only if it covers the stored period. A later one was paid
+    // for separately and runs on.
     return markStoredRow(tx, notification, subject, { status: 'INACTIVE' }, (stored) =>
-      isInOrder(stored, notification.signedAt));
+      refundCovers(periodEnd, stored.currentPeriodEnd, environment) && isInOrder(stored, signedAt));
   },
 
   reverse_refund: async (tx, notification, subject, now) => {
-    await recordReversal(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
-    // The refund may have been of an earlier period and still have ended the one
-    // that is running. That one comes back first, unless another refund stands.
-    // The refund records settle the order here, not the row's last event.
-    const refundedAt = await readRefundInForce(tx, notification.environment, subject.originalTransactionId);
+    const { environment, signedAt } = notification;
+    await recordReversal(tx, { ...subject, environment, periodEnd: refundedPeriodEnd(notification), at: signedAt });
+    // The period the refund ended comes back with the end date it had, a grace
+    // period included, unless another refund covers it. The refund records settle
+    // the order here, not the row's last event.
+    const refunds = await readRefunds(tx, environment, subject.originalTransactionId);
     const restored = await markStoredRow(tx, notification, subject, { status: 'ACTIVE' }, (stored) =>
-      !refundedAt && stored.status === 'INACTIVE' &&
+      !refundCovering(refunds, stored.currentPeriodEnd, environment) && stored.status === 'INACTIVE' &&
       !!stored.currentPeriodEnd && stored.currentPeriodEnd.getTime() > now.getTime());
     const granted = await grant(tx, notification, now);
     return restored.outcome === 'applied' && granted.outcome !== 'applied' ? restored : granted;
@@ -141,6 +146,11 @@ const HANDLERS: Record<NotificationEffect, Handler> = {
       (stored) => stored.status === 'ACTIVE' && (stored.currentPeriodEnd?.getTime() ?? 0) <= (end as number));
   },
 };
+
+/** When the refunded period ends, as Apple signed it. */
+function refundedPeriodEnd({ transaction }: VerifiedAppleNotification): Date | null {
+  return Number.isFinite(transaction?.expiresDate) ? new Date(transaction!.expiresDate as number) : null;
+}
 
 /** Refusals that mean a customer was charged for something this backend cannot give. */
 const PAID_BUT_UNREADABLE = new Set(['unknown_product', 'not_a_subscription', 'incomplete']);

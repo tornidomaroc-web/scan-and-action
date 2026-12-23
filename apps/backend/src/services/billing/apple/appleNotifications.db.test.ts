@@ -26,7 +26,7 @@ const h = vi.hoisted(() => {
     process.env.DATABASE_URL = url;
     process.env.DIRECT_URL = url;
   }
-  return { enabled: !!url, alert: vi.fn(async (..._args: unknown[]) => {}) };
+  return { enabled: !!url, charges: [] as Promise<string>[], alert: vi.fn(async (..._args: unknown[]) => {}) };
 });
 
 vi.mock('../../discordAlert', () => ({ sendDiscordAlert: h.alert }));
@@ -35,9 +35,23 @@ vi.mock('../../storage/supabaseStorage', () => ({
   downloadFromSupabase: vi.fn(),
 }));
 vi.mock('../../storage/getSignedFileUrl', () => ({ getSignedFileUrl: vi.fn() }));
-vi.mock('../../ingestion/ingestionService', () => ({
-  IngestionService: class { processUploadAsync = async () => {}; },
-}));
+// The extraction is replaced; the scan charge it ends in is the real one.
+vi.mock('../../ingestion/ingestionService', async () => {
+  const { PersistenceService } = await import('../../ingestion/persistence');
+  const { prisma } = await import('../../../prismaClient');
+  return {
+    IngestionService: class {
+      processUploadAsync(documentId: string, userId: string, organizationId: string) {
+        const charge = new PersistenceService(prisma).updateDocumentWithExtraction(
+          documentId, userId, organizationId, 'uploads/test.jpg', 'r.jpg',
+          { documentType: 'RECEIPT', detectedLanguage: 'en', rawText: 'Coffee 4.00', overallConfidence: 0.9, facts: [], entities: [] } as any
+        );
+        h.charges.push(charge.then(() => 'charged', (e: Error) => e.message));
+        return charge;
+      }
+    },
+  };
+});
 
 import { prisma } from '../../../prismaClient';
 import { requireAppleIapEnabled } from '../../../controllers/appleBillingController';
@@ -146,6 +160,7 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
   beforeEach(() => {
     vi.stubEnv('APPLE_IAP_ENABLED', 'true');
     h.alert.mockClear();
+    h.charges.length = 0;
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -237,6 +252,95 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
         await Promise.all([post(fresh, t), notify('REFUND', refunded(t))]);
         expect(await planOf(fresh)).toBe('FREE');
       }
+    });
+  });
+
+  describe('a refund of an earlier period', () => {
+    /** Period one ended an hour ago, was renewed, and period two is running and stored. */
+    const twoPeriods = async (over: Record<string, unknown> = {}) => {
+      const a = await workspace({ scanCount: 10, ...over });
+      const first = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
+      await stored(a, first);
+      const second = renewed(first, { signedDate: Date.now() - 30 * MINUTE });
+      expect((await notify('DID_RENEW', second)).body.outcome).toBe('applied');
+      return { a, first, second };
+    };
+
+    for (const type of ['REFUND', 'REVOKE']) {
+      it(`${type}: the running period stays until its signed end, and the next scan is charged as PRO`, async () => {
+        const { a, first, second } = await twoPeriods();
+        const row = await appleRow(a);
+        expect(await notify(type, refunded(first))).toEqual({ status: 200, body: { outcome: 'unchanged' } });
+        expect(await appleRow(a)).toEqual(row);
+        expect(row).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(second.expiresDate) });
+        expect(h.alert).not.toHaveBeenCalled();
+        // Ten scans are used, so on FREE this upload would be refused.
+        expect((await upload(a)).status).toBe(202);
+        await vi.waitFor(() => expect(h.charges).toHaveLength(1));
+        expect(await h.charges[0]).toBe('charged');
+        expect(await prisma.organization.findUnique({ where: { id: a.id } })).toMatchObject({ plan: 'PRO', scanCount: 11 });
+        // Recorded, so the refunded period is refused here too.
+        expect(await refundOf(first)).toMatchObject({ transactionId: first.transactionId, refundedAt: expect.any(Date), periodEnd: new Date(first.expiresDate as number) });
+        expect(await post(a, first)).toEqual({ status: 422, body: { error: 'APPLE_TRANSACTION_NOT_ELIGIBLE', reason: 'refunded' } });
+        // And the signed end still ends it.
+        await prisma.subscription.updateMany({ where: { organizationId: a.id }, data: { currentPeriodEnd: new Date(Date.now() - 2 * DAY) } });
+        expect((await send('/api/user/me', {}, a)).body.plan).toBe('FREE');
+      });
+    }
+    it('after account deletion the refunded period is refused, and the running one can be restored', async () => {
+      const { a, first, second } = await twoPeriods();
+      await notify('REFUND', refunded(first));
+      await prisma.organization.delete({ where: { id: a.id } });
+      const fresh = await workspace();
+      expect(await post(fresh, first)).toMatchObject({ status: 422, body: { reason: 'refunded' } });
+      expect(await planOf(fresh)).toBe('FREE');
+      expect(await post(fresh, second)).toMatchObject({ status: 200, body: { plan: 'PRO', applied: true } });
+    });
+    it('that arrives before the renewal notice: the renewal still gives Pro', async () => {
+      const a = await workspace({ plan: 'PRO' });
+      const first = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
+      await stored(a, first);
+      expect((await notify('REFUND', refunded(first))).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('FREE'); // CONTROL: the only period known here was refunded
+      expect((await notify('DID_RENEW', renewed(first, { signedDate: Date.now() - 30 * MINUTE }))).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('PRO');
+      expect(h.alert).not.toHaveBeenCalled();
+    });
+    it('then a refund of the running one: that ends it, and neither copy grants again', async () => {
+      const { a, first, second } = await twoPeriods();
+      await notify('REFUND', refunded(first));
+      expect((await notify('REFUND', refunded(second))).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('FREE');
+      expect((await post(a, first)).status).toBe(422);
+      expect((await post(a, second)).status).toBe(422);
+    });
+    it('a refund during the grace period ends it, and its reversal gives the grace period back', async () => {
+      const a = await workspace({ plan: 'PRO' });
+      const t = bought(a, { expiresDate: Date.now() - DAY, signedDate: Date.now() - 31 * DAY });
+      const older = { ...t, transactionId: `${t.transactionId}0`, expiresDate: Date.now() - 31 * DAY };
+      const grace = Date.now() + 15 * DAY;
+      const renewal = { gracePeriodExpiresDate: grace };
+      await stored(a, t);
+      await notify('DID_FAIL_TO_RENEW', t, { subtype: 'GRACE_PERIOD', renewal });
+      expect((await notify('REFUND', refunded(older))).body.outcome).toBe('unchanged');
+      expect(await planOf(a)).toBe('PRO');
+      expect((await notify('REFUND', refunded(t))).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('FREE');
+      await notify('REFUND_REVERSED', { ...older, signedDate: Date.now() });
+      expect(await planOf(a)).toBe('FREE'); // the other refund stands
+      expect((await notify('REFUND_REVERSED', { ...t, signedDate: Date.now() })).body.outcome).toBe('applied');
+      expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(grace) });
+    });
+    it('in Sandbox, where a month lasts minutes, the running period stays as well', async () => {
+      const a = await workspace();
+      const first = { ...bought(a, { expiresDate: Date.now() - MINUTE, signedDate: Date.now() - 6 * MINUTE }), environment: 'Sandbox' };
+      await stored(a, first, { environment: 'SANDBOX' });
+      const second = renewed(first, { expiresDate: Date.now() + 4 * MINUTE });
+      await notify('DID_RENEW', second);
+      expect((await notify('REFUND', refunded(first))).body.outcome).toBe('unchanged');
+      expect(await planOf(a)).toBe('PRO');
+      expect((await notify('REFUND', refunded(second))).body.outcome).toBe('applied'); // CONTROL
+      expect(await planOf(a)).toBe('FREE');
     });
   });
 
@@ -398,16 +502,17 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       expect((await post(fresh, t)).status).toBe(422);
       expect(await planOf(fresh)).toBe('FREE');
     });
-    it('the refund of an earlier period, reversed, gives the running one back', async () => {
+    it('the refund of an earlier period and its reversal both leave the running one alone', async () => {
       const a = await workspace();
       const t = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
       await stored(a, t);
       const next = renewed(t);
       await notify('DID_RENEW', next);
-      expect((await notify('REFUND', refunded(t))).body.outcome).toBe('applied');
-      expect(await planOf(a)).toBe('FREE');
-      expect((await notify('REFUND_REVERSED', { ...t, signedDate: Date.now() })).body.outcome).toBe('applied');
-      expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(next.expiresDate) });
+      const row = await appleRow(a);
+      expect((await notify('REFUND', refunded(t))).body.outcome).toBe('unchanged');
+      expect((await notify('REFUND_REVERSED', { ...t, signedDate: Date.now() })).body.outcome).toBe('unchanged');
+      expect(await appleRow(a)).toEqual(row);
+      expect(row).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(next.expiresDate) });
       expect(await planOf(a)).toBe('PRO');
     });
     it('a refund delivered after a later notice that paid for nothing still ends the row', async () => {
@@ -421,7 +526,7 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
         const late = signNotification(authority, 'REFUND', refunded(next, ago(30)), { signedDate: ago(30) });
         if (between === 'REFUND_REVERSED') {
           await notify('REFUND', refunded(t, ago(40)), { signedDate: ago(40) });
-          expect((await notify('REFUND_REVERSED', { ...t, signedDate: ago(20) }, { signedDate: ago(20) })).body.outcome).toBe('applied');
+          expect((await notify('REFUND_REVERSED', { ...t, signedDate: ago(20) }, { signedDate: ago(20) })).body.outcome).toBe('unchanged');
         } else {
           expect((await notify('DID_FAIL_TO_RENEW', next, {
             subtype: 'GRACE_PERIOD', signedDate: ago(20), renewal: { gracePeriodExpiresDate: next.expiresDate + DAY },
@@ -445,15 +550,15 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       expect((await notify('REFUND_REVERSED', { ...t, signedDate: ago(30) }, { signedDate: ago(30) })).body.outcome).toBe('applied');
       expect(await planOf(a)).toBe('PRO');
     });
-    it('a purchase that arrives after an EXPIRED signed later: a person is told, and a fresh copy gives Pro', async () => {
+    it('a purchase that arrives after an EXPIRED signed later still gives Pro', async () => {
       const a = await workspace();
       const t = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
       await stored(a, t);
       const next = renewed(t, { signedDate: Date.now() - MINUTE });
       expect((await notify('EXPIRED', t)).body.outcome).toBe('applied');
-      expect((await notify('SUBSCRIBED', next, { subtype: 'RESUBSCRIBE' })).body.outcome).toBe('refused');
-      expect(h.alert).toHaveBeenCalledTimes(1);
-      expect((await post(a, { ...next, signedDate: Date.now() })).body).toMatchObject({ plan: 'PRO', applied: true });
+      expect((await notify('SUBSCRIBED', next, { subtype: 'RESUBSCRIBE' })).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('PRO');
+      expect(h.alert).not.toHaveBeenCalled();
     });
     it('a shorter plan bought while a longer period is stored: a person is told', async () => {
       const a = await workspace();
@@ -548,9 +653,18 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
         const t = bought(a);
         await post(a, t);
         await notify('REFUND', refunded(t));
-        expect(await buy(b, again(t, b.id, { signedDate: Date.now() - MINUTE }))).toBe(false);
+        expect(await buy(b, again(t, b.id, { signedDate: Date.now() - MINUTE, expiresDate: t.expiresDate }))).toBe(false);
         expect(await planOf(b)).toBe('FREE');
         expect(h.alert).not.toHaveBeenCalled();
+      });
+      it(`refunded at A, with a LATER period signed before the refund, through ${via}: refused, and a person is told`, async () => {
+        const [a, b] = [await workspace(), await workspace()];
+        const t = bought(a);
+        await post(a, t);
+        await notify('REFUND', refunded(t));
+        expect(await buy(b, again(t, b.id, { signedDate: Date.now() - MINUTE, expiresDate: (t.expiresDate as number) + 30 * DAY }))).toBe(false);
+        expect(await planOf(b)).toBe('FREE');
+        expect(h.alert).toHaveBeenCalledTimes(1); // that money was not returned
       });
     }
 
