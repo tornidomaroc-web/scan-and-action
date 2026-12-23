@@ -70,6 +70,76 @@
   6. Submission, once design steps 1 to 5 are done and every APPLE TRACK blocker
      is closed.
 
+## NOW 2026-12-06 — Android Google sign-in fix (#350); versionCode 7 waits for it and for the SHA-1 reading
+
+**#350 fixes the two causes recorded below under "NOW 2026-12-05", at the root,
+Android only.**
+- (a) `SocialLogin.initialize` gets the Apple block on iOS only
+  (`nativeInitOptions` in `src/lib/socialAuth.ts`).
+- (b) `MainActivity` implements `ModifiedMainActivityForSocialLoginPlugin`
+  and forwards Google's authorization result (`onActivityResult`, the
+  plugin's request-code range) to the plugin.
+
+iOS init options are pinned equal to what iOS always sent. `/login` renders
+pixel-identically on web, iOS and Android stubs (0 differing pixels; control
+iOS vs web: 490,272). versionCode stays 7, 1.1.1.
+
+**Emulator proof** (API 36, R8 release, throwaway key): "Continue with Google"
+opens Google's add-account sheet (`MinuteMaidActivity`), and a dismissal is
+silent. With (a) reintroduced alone: `apple.android.redirectUrl is null or
+empty`. With (b) alone: `You CANNOT use scopes without modifying the main
+activity`. Each shows "Sign-in did not complete". The R8 keep check reads
+8/8.
+
+**What the emulator cannot show:** a completed sign-in. That needs a real
+Google account and an Android OAuth client whose SHA-1 is the certificate the
+app was installed with.
+
+**Supabase accepts the token's audience (public instrument, no console):**
+`curl -sS -o /dev/null -w '%{redirect_url}'
+'https://ujpdvjaxitgykrrsblfk.supabase.co/auth/v1/authorize?provider=google&redirect_to=https://www.scan-action.com/login'`
+redirects with `client_id` equal to `GOOGLE_WEB_CLIENT_ID` in
+`src/lib/googleClientIds.ts`. Control: `provider=github` answers 400.
+
+On Android the plugin asks Credential Manager for a token for that web
+client (`setServerClientId` / `GetSignInWithGoogleOption(webClientId)`), so
+the token's `aud` is a client Supabase lists. The backend never sees Google
+tokens; it trusts the Supabase session.
+
+**The owner's reading before the versionCode 7 upload** (decision 2 of
+2026-10-18, never recorded as done; read only, change nothing unless a value
+differs):
+1. Play Console › Test and release › App integrity › App signing: copy "App
+   signing key certificate" SHA-1, all 20 bytes, and "Upload key certificate"
+   SHA-1.
+2. Google Cloud console, project `scan-and-action` (number 685415837332) ›
+   APIs and Services › Credentials › OAuth 2.0 Client IDs: open each client
+   of type Android. Package name must read `com.scanaction.app`.
+   "Scan & Action Android Play" must hold the app-signing SHA-1 byte for byte.
+   The second Android client must hold the upload SHA-1.
+3. Same project › OAuth consent screen (Google Auth Platform › Audience):
+   publishing status "In production". "Testing" admits listed test users
+   only.
+
+**If 2 differs or a client is missing**, the only console change is: Create
+credentials › OAuth client ID › Application type "Android" › Package name
+`com.scanaction.app` › SHA-1 = the Play app-signing value. No client id goes
+into the app.
+
+A Play-installed build is re-signed with the app-signing key, so that client
+is the one that matters. The upload-key client matters only for a build
+installed outside Play.
+
+**Merge order:** this board PR first (board-only, no TestFlight run), then
+#350. #350 touches `apps/frontend/**`, so its merge starts one
+`ios-testflight.yml` run, which takes the next run number as its build number
+(`gh run list --workflow=ios-testflight.yml --limit 1`). The iOS build in App
+Review is not changed by it.
+
+Then build and upload the versionCode 7 bundle as under "NOW 2026-12-05" (the
+owner's step and its readings). **CHECK 2026-12-13:** #350 is merged and the
+SHA-1 reading above is recorded here, or this line says why not.
+
 ## NOW 2026-12-05 — Android R8 (#348): versionCode 7, 1.1.1; Google sign-in on Android fails before R8
 
 **PR #348 (Android only).** R8 on for the release build (`minifyEnabled true`,
@@ -107,7 +177,7 @@ not complete". Both lines date from #258. A fix is its own PR: Android-only
 config in `nativePlugin`, and either no scopes on Android or the activity
 interface. Its full proof needs an Android OAuth client matching the Play
 app-signing SHA-1 (Google Cloud › Credentials: the exact question is which
-SHA-1s the Android client lists). **CHECK 2026-12-12:** the fix PR exists, or
+SHA-1s the Android client lists). **CHECK 2026-12-12: DONE 2026-12-06, the fix PR is #350 ("NOW 2026-12-06" above).** Was: the fix PR exists, or
 this line says why not.
 
 **Merge order:** this board PR first (board-only: no `ios-testflight.yml`
