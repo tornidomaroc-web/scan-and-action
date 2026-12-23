@@ -1,10 +1,10 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../prismaClient';
 import { sendDiscordAlert } from '../../discordAlert';
-import { applyEntitlementChangeInTransaction, EntitlementChangeInput } from '../../entitlement/applyEntitlementChange';
+import { applyEntitlementChangeInTransaction, EntitlementChangeInput, StoredSourceRow } from '../../entitlement/applyEntitlementChange';
 import { afterBound, APPLE_TRANSACTION_OPTIONS, bindInTransaction, BoundInTransaction } from './bindTransaction';
 import type { NotificationEffect } from './notificationEffect';
-import { isBlockedByRefund, lockAppleSubscription, readRefund, recordRefund, recordReversal } from './refunds';
+import { isBlockedByRefund, lockAppleSubscription, readRefundInForce, recordRefund, recordReversal } from './refunds';
 import type { VerifiedAppleNotification } from './verifyNotification';
 import { AppleTransactionError, normalizeAccountToken, readVerifiedPayload, VerifiedAppleTransaction } from './verifyTransaction';
 
@@ -94,29 +94,50 @@ type Handler = (tx: Tx, notification: VerifiedAppleNotification, subject: Subjec
 
 const HANDLERS: Record<NotificationEffect, Handler> = {
   grant: (tx, notification, _subject, now) => grant(tx, notification, now),
-  end: (tx, notification, subject) => markStoredRow(tx, notification, subject, { status: 'INACTIVE' }),
+
+  end: (tx, notification, subject) => {
+    const { transaction, renewalInfo, signedAt } = notification;
+    const ended = Math.max(transaction?.expiresDate ?? 0, renewalInfo?.gracePeriodExpiresDate ?? 0);
+    return markStoredRow(tx, notification, subject, { status: 'INACTIVE' }, (stored) => {
+      // A later period, still running when Apple signed this, was bought since.
+      const end = stored.currentPeriodEnd?.getTime() ?? 0;
+      return !(end > ended && end > signedAt.getTime()) && isInOrder(stored, signedAt);
+    });
+  },
 
   refund: async (tx, notification, subject) => {
     // Remembered even when no workspace holds the subscription.
     await recordRefund(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
-    const refund = await readRefund(tx, subject.originalTransactionId);
-    if (!isBlockedByRefund(refund, notification.signedAt)) {
+    const refundedAt = await readRefundInForce(tx, notification.environment, subject.originalTransactionId);
+    if (!isBlockedByRefund(refundedAt, notification.signedAt)) {
       return { outcome: 'unchanged', organizationId: null, detail: 'refund already reversed' };
     }
-    return markStoredRow(tx, notification, subject, { status: 'INACTIVE' });
+    return markStoredRow(tx, notification, subject, { status: 'INACTIVE' }, (stored) =>
+      isInOrder(stored, notification.signedAt));
   },
 
   reverse_refund: async (tx, notification, subject, now) => {
     await recordReversal(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
-    return grant(tx, notification, now);
+    // The refund may have been of an earlier period and still have ended the one
+    // that is running. That one comes back first, unless another refund stands.
+    const refundedAt = await readRefundInForce(tx, notification.environment, subject.originalTransactionId);
+    const restored = await markStoredRow(tx, notification, subject, { status: 'ACTIVE' }, (stored) =>
+      !refundedAt && stored.status === 'INACTIVE' && isInOrder(stored, notification.signedAt) &&
+      !!stored.currentPeriodEnd && stored.currentPeriodEnd.getTime() > now.getTime());
+    const granted = await grant(tx, notification, now);
+    return restored.outcome === 'applied' && granted.outcome !== 'applied' ? restored : granted;
   },
 
   billing_failure: (tx, notification, subject) => {
     const { transaction, renewalInfo, subtype } = notification;
     const end = subtype === 'GRACE_PERIOD' ? renewalInfo?.gracePeriodExpiresDate : transaction?.expiresDate;
     if (!Number.isFinite(end)) throw new Error('DID_FAIL_TO_RENEW carries no end date');
-    // Only the date moves. A row that was ended or refunded is not brought back.
-    return markStoredRow(tx, notification, subject, { status: 'ACTIVE', currentPeriodEnd: new Date(end as number) });
+    // Only the date moves, and only forward: a row that was ended or refunded is
+    // not brought back, and a notice about an old period does not shorten a new
+    // one. The order of signing does not matter for that, and Apple's retry of a
+    // grace period can come after the app has posted the same period again.
+    return markStoredRow(tx, notification, subject, { status: 'ACTIVE', currentPeriodEnd: new Date(end as number) },
+      (stored) => stored.status === 'ACTIVE' && (stored.currentPeriodEnd?.getTime() ?? 0) <= (end as number));
   },
 };
 
@@ -168,16 +189,21 @@ async function findHolder(tx: Tx, originalTransactionId: string): Promise<{ id: 
   return row && { id: row.organizationId };
 }
 
+/** False when the row already reflects something Apple signed later. */
+function isInOrder(stored: StoredSourceRow, signedAt: Date): boolean {
+  return !stored.lastEventAt || signedAt.getTime() >= stored.lastEventAt.getTime();
+}
+
 /**
- * Change the row of the workspace that holds this subscription, unless it
- * already reflects something Apple signed later. It never creates a row, and
- * never turns an inactive one active.
+ * Change the row of the workspace that holds this subscription, if `allowed`
+ * agrees. It never creates a row, and never touches one of the other environment.
  */
 async function markStoredRow(
   tx: Tx,
   notification: VerifiedAppleNotification,
   subject: Subject,
-  change: Pick<EntitlementChangeInput, 'status' | 'currentPeriodEnd'>
+  change: Pick<EntitlementChangeInput, 'status' | 'currentPeriodEnd'>,
+  allowed: (stored: StoredSourceRow) => boolean
 ): Promise<Handled> {
   const holder = await findHolder(tx, subject.originalTransactionId);
   if (!holder) return { outcome: 'unchanged', organizationId: null, detail: 'no workspace holds it' };
@@ -191,8 +217,7 @@ async function markStoredRow(
     mayReplace: (stored) =>
       stored.externalId === subject.originalTransactionId &&
       stored.environment === environment &&
-      (change.status === 'INACTIVE' || stored.status === 'ACTIVE') &&
-      (!stored.lastEventAt || signedAt.getTime() >= stored.lastEventAt.getTime()),
+      allowed(stored),
   });
   return { outcome: applied ? 'applied' : 'unchanged', organizationId: holder.id };
 }

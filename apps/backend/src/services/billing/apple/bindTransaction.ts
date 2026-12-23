@@ -8,7 +8,7 @@ import {
   StoredSourceRow,
 } from '../../entitlement/applyEntitlementChange';
 import { appStoreAccessEndsAt, isLapsedAppStoreRow } from '../../entitlement/derivePlan';
-import { isBlockedByRefund, lockAppleSubscription, readRefund } from './refunds';
+import { isBlockedByRefund, lockAppleSubscription, readRefundInForce } from './refunds';
 import type { VerifiedAppleTransaction } from './verifyTransaction';
 
 export type BindResult =
@@ -31,6 +31,8 @@ export interface BoundInTransaction {
   applied: boolean;
   isNewPeriod: boolean;
   movedFrom: string | null;
+  /** A different subscription, still running, was replaced as this workspace's row. */
+  replacedLive: boolean;
 }
 
 /**
@@ -51,7 +53,9 @@ export const APPLE_TRANSACTION_OPTIONS = { timeout: 20_000, maxWait: 5_000 };
  *   period never shortens a live one, and a renewal or a second subscription is
  *   not lost because the device signed or posted things out of order.
  * - The signing date decides only for a subscription marked INACTIVE: the same
- *   subscription returns only with something Apple signed after that mark.
+ *   subscription returns only with something Apple signed after that mark, for a
+ *   period that is still running. The 24 hours allowed to a late renewal are for
+ *   a row nobody has ended.
  */
 export function mayReplaceAppleRow(
   stored: StoredSourceRow,
@@ -69,7 +73,7 @@ export function mayReplaceAppleRow(
     return (
       stored.externalId !== incoming.originalTransactionId ||
       !stored.lastEventAt ||
-      incoming.signedAt.getTime() >= stored.lastEventAt.getTime()
+      (incoming.signedAt.getTime() >= stored.lastEventAt.getTime() && incoming.expiresAt.getTime() > now.getTime())
     );
   }
   const live = !isLapsedAppStoreRow({ source: 'APP_STORE', ...stored }, now);
@@ -125,7 +129,7 @@ export async function bindInTransaction(
   // leaves somebody who paid without the plan, and a person has to look; unless
   // Apple has already returned the money.
   const boughtForCaller = appAccountToken === organizationId.toLowerCase();
-  const isRefunded = isBlockedByRefund(await readRefund(tx, originalTransactionId), signedAt);
+  const isRefunded = isBlockedByRefund(await readRefundInForce(tx, environment, originalTransactionId), signedAt);
 
   if (owner && !isHolder && !(boughtForCaller && isOver(owner, now) && !isRefunded)) {
     return { outcome: 'owned_by_other', boughtForCaller: boughtForCaller && !isRefunded };
@@ -139,7 +143,13 @@ export async function bindInTransaction(
   }
   if (isRefunded) return { outcome: 'refunded' };
 
-  const mayReplace = (stored: StoredSourceRow) => mayReplaceAppleRow(stored, transaction, now);
+  let replacedLive = false;
+  const mayReplace = (stored: StoredSourceRow) => {
+    const yes = mayReplaceAppleRow(stored, transaction, now);
+    replacedLive = yes && stored.externalId !== originalTransactionId &&
+      stored.environment === environment && !isOver(stored, now);
+    return yes;
+  };
   let movedFrom: string | null = null;
   if (owner && !isHolder) {
     const released = await releaseFrom(tx, owner.organizationId, organizationId, originalTransactionId, mayReplace, now);
@@ -168,6 +178,7 @@ export async function bindInTransaction(
     // Once per period, not on every repeat of the same transaction.
     isNewPeriod: owner?.currentPeriodEnd?.getTime() !== expiresAt.getTime(),
     movedFrom,
+    replacedLive,
   };
 }
 
@@ -216,6 +227,16 @@ export async function afterBound(
       (bound.movedFrom ? `, moved from org ${bound.movedFrom}` : '')
   );
   if (bound.applied && bound.isNewPeriod) await alertIfAlsoOnPaddle(organizationId, environment);
+  if (bound.applied && bound.replacedLive && environment === 'PRODUCTION') {
+    // One row per workspace: the earlier subscription is no longer known here, so
+    // ending or refunding this one would leave a paying customer without Pro.
+    console.warn(`[AppleBilling][ALERT] Org ${organizationId} has two running App Store subscriptions.`);
+    void sendDiscordAlert(
+      'A workspace bought a second App Store subscription while the first is still running. ' +
+        'It may be paying twice. If the newer one is refunded, the workspace loses Pro until the older one is restored in the app or renews.',
+      { organization_id: organizationId, environment }
+    ).catch(() => {});
+  }
 }
 
 /** Bind a transaction the signed-in caller posted. */

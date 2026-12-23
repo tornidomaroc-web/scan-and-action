@@ -96,7 +96,7 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
   const appleRow = (ws: Workspace) =>
     prisma.subscription.findUnique({ where: { organizationId_source: { organizationId: ws.id, source: 'APP_STORE' } } });
   const refundOf = (t: Record<string, unknown>) =>
-    prisma.appStoreRefund.findUnique({ where: { originalTransactionId: t.originalTransactionId as string } });
+    prisma.appStoreRefund.findFirst({ where: { originalTransactionId: t.originalTransactionId as string } });
   const eventRow = (uuid: string) => prisma.webhookEvent.findUnique({ where: { id: `appstore:${uuid}` } });
   const bought = (ws: Workspace | string | undefined, over: Record<string, unknown> = {}) =>
     transactionClaims({ appAccountToken: typeof ws === 'object' ? ws.id.toUpperCase() : ws, ...over });
@@ -204,7 +204,7 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       expect((await notify('SUBSCRIBED', { ...t, appAccountToken: fresh.id })).body.outcome).toBe('unchanged');
       expect(await planOf(fresh)).toBe('FREE');
       // It is the record that refuses: without it the same post grants PRO.
-      await prisma.appStoreRefund.delete({ where: { originalTransactionId: t.originalTransactionId as string } });
+      await prisma.appStoreRefund.deleteMany({ where: { originalTransactionId: t.originalTransactionId as string } });
       expect(await post(fresh, t)).toMatchObject({ status: 200, body: { plan: 'PRO' } });
     });
 
@@ -311,13 +311,35 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       await prisma.subscription.updateMany({ where: { organizationId: a.id }, data: { currentPeriodEnd: new Date(grace - 18 * DAY) } });
       expect((await send('/api/user/me', {}, a)).body.plan).toBe('FREE');
     });
-    it('DID_FAIL_TO_RENEW without one: active until the paid period ends, whatever longer date was stored', async () => {
+    it('DID_FAIL_TO_RENEW without one: active until the paid period ends, then lapsed', async () => {
       const a = await workspace({ plan: 'PRO' });
       const t = bought(a, { expiresDate: Date.now() + HOUR, signedDate: Date.now() - 30 * DAY });
-      await stored(a, t, { currentPeriodEnd: new Date(Date.now() + 9 * DAY) });
+      await stored(a, t, { currentPeriodEnd: new Date(Date.now() + MINUTE) });
       expect((await notify('DID_FAIL_TO_RENEW', t)).body.outcome).toBe('applied');
       expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(t.expiresDate as number) });
-      expect(await planOf(a)).toBe('PRO');
+      expect((await send('/api/user/me', {}, a)).body.plan).toBe('PRO');
+      await prisma.subscription.updateMany({ where: { organizationId: a.id }, data: { currentPeriodEnd: new Date(Date.now() - 2 * DAY) } });
+      expect((await send('/api/user/me', {}, a)).body.plan).toBe('FREE');
+    });
+    it('a grace period is kept when the app posts the same period again before the notice arrives', async () => {
+      const a = await workspace();
+      const t = bought(a, { expiresDate: Date.now() - MINUTE, signedDate: Date.now() - 30 * DAY });
+      await stored(a, t);
+      const grace = Date.now() + 16 * DAY;
+      const late = signNotification(authority, 'DID_FAIL_TO_RENEW', t,
+        { subtype: 'GRACE_PERIOD', signedDate: Date.now() - MINUTE, renewal: { gracePeriodExpiresDate: grace } });
+      expect((await post(a, { ...t, signedDate: Date.now() })).status).toBe(200);
+      expect((await deliver(late)).body.outcome).toBe('applied');
+      expect((await appleRow(a))?.currentPeriodEnd).toEqual(new Date(grace));
+    });
+    it('EXPIRED ends nothing for good: the finished period cannot switch Pro on again, a new one can', async () => {
+      const a = await workspace();
+      const t = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
+      await stored(a, t);
+      await notify('EXPIRED', t);
+      expect((await post(a, { ...t, signedDate: Date.now() + 1000 })).body).toMatchObject({ plan: 'FREE' });
+      expect((await appleRow(a))?.status).toBe('INACTIVE');
+      expect((await post(a, renewed(t, { signedDate: Date.now() + 2000 }))).body).toMatchObject({ plan: 'PRO' });
     });
     it('DID_FAIL_TO_RENEW never brings a refunded row back', async () => {
       const a = await workspace();
@@ -362,13 +384,41 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       expect((await notify('REFUND', refunded(t, at), { signedDate: at })).body.outcome).toBe('unchanged');
       expect(await planOf(a)).toBe('PRO');
     });
-    it('a reversal lifts the refund of its own transaction and no other', async () => {
+    it('a reversal lifts the refund of its own transaction and no other, whatever was refunded in between', async () => {
       const a = await workspace();
       const t = bought(a);
+      const older = { ...t, transactionId: `${t.transactionId}0`, expiresDate: Date.now() - 40 * DAY };
       await post(a, t);
       await notify('REFUND', refunded(t));
-      await notify('REFUND_REVERSED', { ...t, transactionId: 'another', expiresDate: Date.now() - 40 * DAY });
-      expect((await post(a, t)).status).toBe(422);
+      await notify('REFUND', refunded(older));
+      await notify('REFUND_REVERSED', { ...older, signedDate: Date.now() });
+      expect((await appleRow(a))?.status).toBe('INACTIVE');
+      await prisma.organization.delete({ where: { id: a.id } });
+      const fresh = await workspace();
+      expect((await post(fresh, t)).status).toBe(422);
+      expect(await planOf(fresh)).toBe('FREE');
+    });
+    it('the refund of an earlier period, reversed, gives the running one back', async () => {
+      const a = await workspace();
+      const t = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
+      await stored(a, t);
+      const next = renewed(t);
+      await notify('DID_RENEW', next);
+      expect((await notify('REFUND', refunded(t))).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('FREE');
+      expect((await notify('REFUND_REVERSED', { ...t, signedDate: Date.now() })).body.outcome).toBe('applied');
+      expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(next.expiresDate) });
+      expect(await planOf(a)).toBe('PRO');
+    });
+    it('a late EXPIRED, or a late failed renewal, for the old period does not touch the new one', async () => {
+      const a = await workspace();
+      const t = bought(a, { expiresDate: Date.now() - MINUTE, signedDate: Date.now() - 30 * DAY });
+      await stored(a, t);
+      await post(a, renewed(t));
+      const row = await appleRow(a);
+      expect((await notify('EXPIRED', t)).body.outcome).toBe('unchanged');
+      expect((await notify('DID_FAIL_TO_RENEW', t)).body.outcome).toBe('unchanged');
+      expect(await appleRow(a)).toEqual(row);
     });
   });
 
@@ -519,6 +569,17 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
     expect((await appleRow(fresh))?.currentPeriodEnd).toEqual(new Date(renewed(next).expiresDate));
   });
 
+  it('a second subscription beside a running one: a person is told once', async () => {
+    const a = await workspace();
+    await post(a, bought(a));
+    expect(h.alert).not.toHaveBeenCalled(); // CONTROL
+    const second = bought(a, { expiresDate: Date.now() + 90 * DAY });
+    await post(a, second);
+    await notify('SUBSCRIBED', second);
+    expect((await appleRow(a))?.externalId).toBe(second.originalTransactionId);
+    expect(h.alert.mock.calls).toEqual([[expect.stringContaining('second App Store subscription'), { organization_id: a.id, environment: 'PRODUCTION' }]]);
+  });
+
   it('a paid event for a product we do not sell is refused with an alert', async () => {
     const a = await workspace();
     expect((await notify('SUBSCRIBED', bought(a, { productId: 'com.scanaction.app.other' }))).body.outcome).toBe('refused');
@@ -539,6 +600,8 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
     }
     expect(await appleRow(a)).toEqual(live);
     expect(await planOf(a)).toBe('PRO');
+    // Nor does a Sandbox refund stand in the way of the Production purchase.
+    expect((await post(a, t)).status).toBe(200);
   });
 
   it('a Sandbox subscription is stored as Sandbox and ends exactly at its signed expiry', async () => {

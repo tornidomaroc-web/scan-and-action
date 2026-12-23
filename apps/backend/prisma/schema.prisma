@@ -261,19 +261,23 @@ model GeneratedReport {
   @@index([organizationId])
 }
 
-// One row per Apple subscription that was ever refunded or revoked. It has NO
+// One row per App Store transaction that was ever refunded or revoked. It has NO
 // relation to Organization on purpose: it must outlive the workspace, or deleting
 // the account and signing up again would make a refunded purchase usable.
 model AppStoreRefund {
-  originalTransactionId String             @id
   environment           BillingEnvironment
   // The refunded transaction. Only its own reversal lifts the refund.
   transactionId         String
+  // The subscription it belongs to: what a new purchase is checked against.
+  originalTransactionId String
   // In force while refundedAt is set and later than reversedAt (refunds.ts).
   refundedAt            DateTime?
   reversedAt            DateTime?
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
+
+  @@id([environment, transactionId])
+  @@index([originalTransactionId])
 }
 
 model WebhookEvent {

@@ -2,8 +2,8 @@ import { BillingEnvironment, Prisma } from '@prisma/client';
 
 type Tx = Prisma.TransactionClient;
 
+/** One refunded transaction. A subscription can have several, one per period. */
 export interface RefundRecord {
-  transactionId: string;
   refundedAt: Date | null;
   reversedAt: Date | null;
 }
@@ -21,19 +21,28 @@ export async function lockAppleSubscription(tx: Tx, originalTransactionId: strin
   );
 }
 
-/** Read under lockAppleSubscription, in its own statement, so it sees what the lock waited for. */
-export async function readRefund(tx: Tx, originalTransactionId: string): Promise<RefundRecord | null> {
-  const rows = await tx.$queryRaw<RefundRecord[]>(
-    Prisma.sql`SELECT "transactionId", "refundedAt", "reversedAt" FROM "AppStoreRefund" WHERE "originalTransactionId" = ${originalTransactionId}`
-  );
-  return rows[0] ?? null;
+/**
+ * When the latest refund still in force was made, or null when none is. Each
+ * transaction's refund is lifted by its own reversal and by no other.
+ */
+export function refundInForce(records: RefundRecord[]): Date | null {
+  let latest: Date | null = null;
+  for (const { refundedAt, reversedAt } of records) {
+    if (!refundedAt || (reversedAt && reversedAt.getTime() >= refundedAt.getTime())) continue;
+    latest = later(latest, refundedAt);
+  }
+  return latest;
 }
 
-/** When the refund in force was made, or null when there is none or Apple reversed it. */
-export function refundInForce(record: RefundRecord | null): Date | null {
-  if (!record?.refundedAt) return null;
-  if (record.reversedAt && record.reversedAt.getTime() >= record.refundedAt.getTime()) return null;
-  return record.refundedAt;
+/** Read under lockAppleSubscription, in its own statement, so it sees what the lock waited for. */
+export async function readRefundInForce(
+  tx: Tx,
+  environment: BillingEnvironment,
+  originalTransactionId: string
+): Promise<Date | null> {
+  return refundInForce(await tx.$queryRaw<RefundRecord[]>(
+    Prisma.sql`SELECT "refundedAt", "reversedAt" FROM "AppStoreRefund" WHERE "originalTransactionId" = ${originalTransactionId} AND "environment" = ${environment}::"BillingEnvironment"`
+  ));
 }
 
 /**
@@ -41,8 +50,7 @@ export function refundInForce(record: RefundRecord | null): Date | null {
  * the refund may grant again: a copy signed earlier does not know of the refund,
  * and a copy of the refunded transaction signed later says "revoked" itself.
  */
-export function isBlockedByRefund(record: RefundRecord | null, signedAt: Date): boolean {
-  const refundedAt = refundInForce(record);
+export function isBlockedByRefund(refundedAt: Date | null, signedAt: Date): boolean {
   return refundedAt !== null && signedAt.getTime() <= refundedAt.getTime();
 }
 
@@ -53,37 +61,25 @@ interface RefundEvent {
   at: Date;
 }
 
-const later = (a: Date | null, b: Date): Date => (a && a.getTime() > b.getTime() ? a : b);
+const later = (a: Date | null | undefined, b: Date): Date => (a && a.getTime() > b.getTime() ? a : b);
 
-/** Remember a refund. Notices can arrive in any order, so an older one never replaces a newer. */
-export async function recordRefund(tx: Tx, { originalTransactionId, transactionId, environment, at }: RefundEvent): Promise<void> {
-  const known = await readRefund(tx, originalTransactionId);
-  if (!known) {
-    await tx.appStoreRefund.create({ data: { originalTransactionId, transactionId, environment, refundedAt: at } });
-    return;
-  }
-  if (known.transactionId === transactionId) {
-    await tx.appStoreRefund.update({
-      where: { originalTransactionId }, data: { refundedAt: later(known.refundedAt, at) },
-    });
-    return;
-  }
-  const inForce = refundInForce(known);
-  if (inForce && inForce.getTime() > at.getTime()) return;
-  await tx.appStoreRefund.update({
-    where: { originalTransactionId }, data: { transactionId, environment, refundedAt: at, reversedAt: null },
+/** Notices can arrive in any order, so each date only ever moves forward. */
+async function record(tx: Tx, field: 'refundedAt' | 'reversedAt', { at, ...event }: RefundEvent): Promise<void> {
+  const { environment, transactionId } = event;
+  const where = { environment_transactionId: { environment, transactionId } };
+  const known = await tx.appStoreRefund.findUnique({ where });
+  await tx.appStoreRefund.upsert({
+    where,
+    create: { ...event, [field]: at },
+    update: { [field]: later(known?.[field], at) },
   });
 }
 
-/** Remember that Apple took a refund back. It lifts the refund of that transaction and no other. */
-export async function recordReversal(tx: Tx, { originalTransactionId, transactionId, environment, at }: RefundEvent): Promise<void> {
-  const known = await readRefund(tx, originalTransactionId);
-  if (!known) {
-    // It overtook the refund it reverses. Kept, so the refund changes nothing when it comes.
-    await tx.appStoreRefund.create({ data: { originalTransactionId, transactionId, environment, reversedAt: at } });
-  } else if (known.transactionId === transactionId) {
-    await tx.appStoreRefund.update({
-      where: { originalTransactionId }, data: { reversedAt: later(known.reversedAt, at) },
-    });
-  }
-}
+/** Remember that Apple refunded or revoked this transaction. */
+export const recordRefund = (tx: Tx, event: RefundEvent) => record(tx, 'refundedAt', event);
+
+/**
+ * Remember that Apple took the refund of this transaction back. Kept even when
+ * it overtakes that refund, which then changes nothing when it comes.
+ */
+export const recordReversal = (tx: Tx, event: RefundEvent) => record(tx, 'reversedAt', event);

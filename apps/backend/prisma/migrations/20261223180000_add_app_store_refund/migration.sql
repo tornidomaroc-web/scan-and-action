@@ -13,15 +13,18 @@
 
 -- CreateTable
 CREATE TABLE "AppStoreRefund" (
-    "originalTransactionId" TEXT NOT NULL,
     "environment" "BillingEnvironment" NOT NULL,
     "transactionId" TEXT NOT NULL,
+    "originalTransactionId" TEXT NOT NULL,
     "refundedAt" TIMESTAMP(3),
     "reversedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "AppStoreRefund_pkey" PRIMARY KEY ("originalTransactionId")
+    CONSTRAINT "AppStoreRefund_pkey" PRIMARY KEY ("environment","transactionId")
 );
+
+-- CreateIndex
+CREATE INDEX "AppStoreRefund_originalTransactionId_idx" ON "AppStoreRefund"("originalTransactionId");
 
 ALTER TABLE "AppStoreRefund" ENABLE ROW LEVEL SECURITY;

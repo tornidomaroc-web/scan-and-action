@@ -139,11 +139,15 @@ describe('the pure rules', () => {
   });
   it('only a transaction signed after the refund passes, and a reversal lifts it', () => {
     const at = (ms: number) => new Date(1_800_000_000_000 + ms);
-    const refund = { transactionId: '1', refundedAt: at(0), reversedAt: null };
-    expect([at(-1), at(0), at(1)].map((d) => isBlockedByRefund(refund, d))).toEqual([true, true, false]);
+    expect([at(-1), at(0), at(1)].map((d) => isBlockedByRefund(at(0), d))).toEqual([true, true, false]);
     expect(isBlockedByRefund(null, at(-1))).toBe(false);
-    expect(refundInForce({ ...refund, reversedAt: at(5) })).toBeNull();
-    expect(refundInForce({ ...refund, reversedAt: at(-5) })).toEqual(at(0)); // refunded again since
-    expect(refundInForce({ ...refund, refundedAt: null, reversedAt: at(5) })).toBeNull();
+    const refund = { refundedAt: at(0), reversedAt: null };
+    expect(refundInForce([])).toBeNull();
+    expect(refundInForce([{ ...refund, reversedAt: at(5) }])).toBeNull();
+    expect(refundInForce([{ ...refund, reversedAt: at(-5) }])).toEqual(at(0)); // refunded again since
+    expect(refundInForce([{ refundedAt: null, reversedAt: at(5) }])).toBeNull();
+    // One reversed, one not; and the latest of two that stand.
+    expect(refundInForce([refund, { refundedAt: at(3), reversedAt: at(5) }])).toEqual(at(0));
+    expect(refundInForce([{ ...refund, refundedAt: at(3) }, refund])).toEqual(at(3));
   });
 });
