@@ -30,6 +30,7 @@ import {
   socialProvidersFor,
   SocialSignInCancelled,
   APPLE_NATIVE_CLIENT_ID,
+  nativeInitOptions,
 } from '../src/lib/socialAuth';
 
 // jsdom's crypto has no SubtleCrypto; the browser's does. Node's WebCrypto is
@@ -101,6 +102,32 @@ describe('web path: Supabase redirect, back to /login on this origin', () => {
   });
 });
 
+describe('nativeInitOptions: Apple is configured on iOS only', () => {
+  const GOOGLE = {
+    webClientId: CONFIG.googleWebClientId,
+    iOSClientId: CONFIG.googleIosClientId,
+    iOSServerClientId: CONFIG.googleWebClientId,
+    mode: 'online',
+  };
+  it('ios: exactly the options iOS has always sent (Google and Apple)', () => {
+    expect(nativeInitOptions('ios', CONFIG)).toEqual({
+      google: GOOGLE,
+      apple: { clientId: APPLE_NATIVE_CLIENT_ID, redirectUrl: '', useProperTokenExchange: true },
+    });
+  });
+  it('android: Google alone, so the plugin never validates an Apple redirect', () => {
+    expect(nativeInitOptions('android', CONFIG)).toEqual({ google: GOOGLE });
+  });
+  it('a fresh module on ios hands initialize() the iOS options unchanged', async () => {
+    vi.resetModules();
+    const fresh = await import('../src/lib/socialAuth');
+    h.login.mockResolvedValue({ provider: 'apple', result: { idToken: 'apple.jwt', accessToken: null, profile: {} } });
+    await fresh.signInWithSocial('apple', CONFIG, 'ios');
+    expect(h.initialize.mock.calls[0][0]).toEqual(nativeInitOptions('ios', CONFIG));
+    expect((h.initialize.mock.calls[0][0] as any).apple).toBeDefined();
+  });
+});
+
 describe('native path: the plugin returns an ID token, Supabase exchanges it', () => {
   it('google on android: hashed nonce to the plugin, raw nonce and the token to Supabase', async () => {
     h.login.mockResolvedValue({ provider: 'google', result: { responseType: 'online', idToken: 'google.jwt', profile: {} } });
@@ -114,7 +141,9 @@ describe('native path: the plugin returns an ID token, Supabase exchanges it', (
       iOSServerClientId: CONFIG.googleWebClientId, // the token's audience must be the WEB client
       mode: 'online',
     });
-    expect(init.apple).toEqual({ clientId: APPLE_NATIVE_CLIENT_ID, redirectUrl: '', useProperTokenExchange: true });
+    // No Apple block on Android: the plugin rejects its empty redirectUrl
+    // there, and a rejected initialize() failed every Google sign-in.
+    expect(init).not.toHaveProperty('apple');
 
     const loginArgs = h.login.mock.calls[0][0] as any;
     expect(loginArgs.provider).toBe('google');
