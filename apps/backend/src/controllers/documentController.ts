@@ -9,6 +9,7 @@ import { RuleEngineService } from '../services/ruleEngineService';
 import { recheckAfterChange } from '../services/duplicateGroupRecheck';
 import { computeDashboardAnalytics } from '../services/dashboardStatsService';
 import { effectivePlan } from '../services/entitlement/clientPlatform';
+import { LAPSE_SUBSCRIPTIONS_SELECT, settleLapsedPlan } from '../services/entitlement/settleLapsedPlan';
 
 const ingestionService = new IngestionService(prisma);
 
@@ -260,12 +261,17 @@ export class DocumentController {
         }),
         prisma.organization.findUnique({
           where: { id: organizationId as string },
-          select: { plan: true }
+          select: { plan: true, planOverride: true, subscriptions: LAPSE_SUBSCRIPTIONS_SELECT }
         }),
         // Additive analytics block (statusBreakdown / monthlySeries / periods).
         // Org-scoped internally; runs concurrently with the queries above.
         computeDashboardAnalytics(organizationId, now)
       ]);
+
+      // Corrects the stored plan when an App Store period has ended.
+      const storedPlan = organization
+        ? await settleLapsedPlan(organizationId as string, organization)
+        : undefined;
 
       const averageConfidence = (avgResult && avgResult._avg)
         ? (avgResult._avg.overallConfidence ?? 0)
@@ -277,7 +283,7 @@ export class DocumentController {
         pendingCount: pendingCount || 0,
         averageConfidence: Number(averageConfidence),
         // Read-time view: the iOS app is served FREE (entitlement/clientPlatform.ts).
-        plan: effectivePlan(organization?.plan, req),
+        plan: effectivePlan(storedPlan, req),
         // New additive analytics (PR-C1). Consumed by the dashboard in PR-C2.
         statusBreakdown: analytics.statusBreakdown,
         monthlySeries: analytics.monthlySeries,

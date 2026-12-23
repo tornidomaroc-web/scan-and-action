@@ -16,6 +16,7 @@ import type { PlanType } from '@prisma/client';
 
 const mocks = vi.hoisted(() => ({
   orgFindUnique: vi.fn(),
+  orgUpdate: vi.fn(),
   docCount: vi.fn(),
   docCreate: vi.fn(),
   uploadToSupabase: vi.fn(),
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../prismaClient', () => ({
   prisma: {
-    organization: { findUnique: mocks.orgFindUnique },
+    organization: { findUnique: mocks.orgFindUnique, update: mocks.orgUpdate },
     document: {
       count: mocks.docCount,
       create: mocks.docCreate,
@@ -170,7 +171,8 @@ describe('the upload gate serves the effective plan', () => {
 
   it('the gate never writes the plan', async () => {
     await upload(ORIGINS.iosApp, 'ios', 'PRO', 192);
-    expect(mocks.orgFindUnique).toHaveBeenCalledWith(expect.objectContaining({ select: { plan: true, scanCount: true } }));
+    expect(mocks.orgFindUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.orgUpdate).not.toHaveBeenCalled();
   });
 });
 

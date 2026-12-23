@@ -69,12 +69,19 @@ model Subscription {
   organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   source           BillingSource
   status           SubscriptionStatus @default(INACTIVE)
-  externalId       String? // Paddle subscription_id / RevenueCat original_transaction_id
+  externalId       String? // Paddle subscription_id / Apple originalTransactionId
+  // Which App Store environment signed the row. NULL on every non-Apple row.
+  environment      BillingEnvironment?
+  // For APP_STORE rows this date is ENFORCED at read time (derivePlan.ts).
   currentPeriodEnd DateTime?
   lastEventAt      DateTime? // occurred_at of last applied event (out-of-order guard, used in 2b)
   createdAt        DateTime           @default(now())
   updatedAt        DateTime           @updatedAt
 
+  // A second unique index lives only in SQL, because Prisma cannot declare a
+  // partial index: "Subscription_app_store_externalId_key" on ("externalId")
+  // WHERE source = 'APP_STORE' (20261223120100). One Apple subscription, one
+  // workspace. Paddle rows are outside it on purpose.
   @@unique([organizationId, source])
   @@index([organizationId])
 }
@@ -82,6 +89,12 @@ model Subscription {
 enum BillingSource {
   PADDLE
   REVENUECAT
+  APP_STORE
+}
+
+enum BillingEnvironment {
+  SANDBOX
+  PRODUCTION
 }
 
 enum SubscriptionStatus {

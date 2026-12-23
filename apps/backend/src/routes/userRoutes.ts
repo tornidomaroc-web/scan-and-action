@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { prisma } from '../prismaClient';
 import { effectivePlan } from '../services/entitlement/clientPlatform';
+import { isLapsedAppStoreRow } from '../services/entitlement/derivePlan';
+import { LAPSE_SUBSCRIPTIONS_SELECT, settleLapsedPlan } from '../services/entitlement/settleLapsedPlan';
 
 const router = Router();
 
@@ -15,6 +17,10 @@ const router = Router();
  * ACTIVE. The delete-account sheet reads it to decide whether to warn that
  * deleting the account does not cancel that billing. It is a statement about
  * billing, not an entitlement, so it is the same on every platform.
+ *
+ * `activeSources` names those sources, and `scansUsed` is the workspace's scan
+ * count. An App Store row whose signed period is over is neither active nor a
+ * source, and the stored plan is corrected on the way (settleLapsedPlan.ts).
  */
 router.get('/me', async (req, res, next) => {
   try {
@@ -22,15 +28,21 @@ router.get('/me', async (req, res, next) => {
 
     const org = await prisma.organization.findUnique({
       where: { id: organizationId as string },
-      select: { plan: true, subscriptions: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 } }
+      select: { plan: true, planOverride: true, scanCount: true, subscriptions: LAPSE_SUBSCRIPTIONS_SELECT }
     });
+
+    const now = new Date();
+    const plan = org ? await settleLapsedPlan(organizationId as string, org, now) : undefined;
+    const active = (org?.subscriptions ?? []).filter((s) => !isLapsedAppStoreRow(s, now));
 
     return res.json({
       id,
       email,
       organizationId,
-      plan: effectivePlan(org?.plan, req),
-      hasActiveBilling: (org?.subscriptions?.length ?? 0) > 0
+      plan: effectivePlan(plan, req),
+      hasActiveBilling: active.length > 0,
+      activeSources: active.map((s) => s.source),
+      scansUsed: org?.scanCount ?? 0
     });
   } catch (error) {
     console.error('[UserRoutes] Failed to fetch profile:', error);

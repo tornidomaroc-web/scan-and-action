@@ -1,6 +1,15 @@
-import { BillingSource, PlanType, Prisma, SubscriptionStatus } from '@prisma/client';
+import { BillingEnvironment, BillingSource, PlanType, Prisma, SubscriptionStatus } from '@prisma/client';
 import { prisma } from '../../prismaClient';
-import { derivePlan } from './derivePlan';
+import { derivePlan, SUBSCRIPTION_STATE_SELECT } from './derivePlan';
+
+/** The stored source row an incoming change is compared with. */
+export interface StoredSourceRow {
+  status: SubscriptionStatus;
+  externalId: string | null;
+  environment: BillingEnvironment | null;
+  currentPeriodEnd: Date | null;
+  lastEventAt: Date | null;
+}
 
 export interface EntitlementChangeInput {
   organizationId: string;
@@ -8,18 +17,72 @@ export interface EntitlementChangeInput {
   source: BillingSource;
   /** Already mapped to ACTIVE/INACTIVE by the caller (source-specific vocab stays out of here). */
   status: SubscriptionStatus;
-  /** Paddle subscription_id / RevenueCat original_transaction_id, if known. */
+  /** Paddle subscription_id / Apple originalTransactionId, if known. */
   externalId?: string | null;
+  /** App Store only: which environment signed the change. */
+  environment?: BillingEnvironment;
   currentPeriodEnd?: Date | null;
   /** occurred_at of the source event, used for the out-of-order guard. */
   eventOccurredAt?: Date | null;
+  /**
+   * A source's own rule for when the stored row must stay, asked under the lock.
+   * Returning false leaves the row unchanged; the plan is still reconciled.
+   */
+  mayReplace?: (stored: StoredSourceRow) => boolean;
 }
 
 export interface EntitlementChangeResult {
   previousPlan: PlanType;
   newPlan: PlanType;
-  /** false when the event was stale (older than the last applied event) and the source row was left unchanged. */
+  /** false when the event was stale, or `mayReplace` refused it, and the source row was left unchanged. */
   applied: boolean;
+}
+
+/**
+ * Lock the org row until the transaction ends. This is the serialization point
+ * for every plan write. Throws for an unknown org, so a webhook releases its
+ * idempotency claim and the source retries instead of losing a paid event.
+ */
+export async function lockOrganization(tx: Prisma.TransactionClient, organizationId: string): Promise<void> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>(
+    Prisma.sql`SELECT id FROM "Organization" WHERE id = ${organizationId}::uuid FOR UPDATE`
+  );
+  if (locked.length === 0) {
+    throw new Error(`[entitlement] Organization ${organizationId} not found`);
+  }
+}
+
+/**
+ * Bring Organization.plan in line with the override floor and the source rows.
+ * Call it inside a transaction that holds lockOrganization. Writes only when the
+ * plan really changes, and never touches planOverride.
+ */
+export async function reconcilePlan(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  now: Date = new Date()
+): Promise<{ previousPlan: PlanType; newPlan: PlanType }> {
+  const org = await tx.organization.findUnique({
+    where: { id: organizationId },
+    select: {
+      plan: true,
+      planOverride: true,
+      subscriptions: { select: SUBSCRIPTION_STATE_SELECT },
+    },
+  });
+  if (!org) {
+    throw new Error(`[entitlement] Organization ${organizationId} vanished mid-transaction`);
+  }
+
+  const previousPlan = org.plan;
+  const newPlan = derivePlan(org.planOverride, org.subscriptions, now);
+  if (newPlan !== previousPlan) {
+    await tx.organization.update({
+      where: { id: organizationId },
+      data: { plan: newPlan },
+    });
+  }
+  return { previousPlan, newPlan };
 }
 
 /**
@@ -45,20 +108,12 @@ export interface EntitlementChangeResult {
 export async function applyEntitlementChange(
   input: EntitlementChangeInput
 ): Promise<EntitlementChangeResult> {
-  const { organizationId, source, status, externalId, currentPeriodEnd, eventOccurredAt } = input;
+  const { organizationId, source, status, externalId, environment, currentPeriodEnd, eventOccurredAt, mayReplace } = input;
 
   return prisma.$transaction(async (tx) => {
-    // (a) Lock the org row for the duration of the transaction. This is the
-    // serialization point: a second webhook touching the same org blocks here
-    // until we commit, so its read in step (d) sees our write — no lost update.
-    const locked = await tx.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM "Organization" WHERE id = ${organizationId}::uuid FOR UPDATE`
-    );
-    if (locked.length === 0) {
-      // Unknown org: surface it so the webhook's release-claim-on-error fires and
-      // the source retries, rather than silently swallowing a paid event.
-      throw new Error(`[entitlement] Organization ${organizationId} not found`);
-    }
+    // (a) Lock the org row. A second webhook touching the same org blocks here
+    // until we commit, so its read in step (d) sees our write: no lost update.
+    await lockOrganization(tx, organizationId);
 
     // (b) Out-of-order guard. If we have already applied a NEWER event for this
     // source, this delivery is stale (sources do not guarantee ordering). We do
@@ -68,20 +123,27 @@ export async function applyEntitlementChange(
     // plan write that an earlier crash may have skipped.
     const existing = await tx.subscription.findUnique({
       where: { organizationId_source: { organizationId, source } },
-      select: { lastEventAt: true },
+      select: { status: true, externalId: true, environment: true, currentPeriodEnd: true, lastEventAt: true },
     });
+    // Event times are comparable only within one App Store environment. Every
+    // other source has no environment on either side.
+    const sameEnvironment = (existing?.environment ?? null) === (environment ?? null);
     const isStale =
+      sameEnvironment &&
       !!eventOccurredAt &&
       !!existing?.lastEventAt &&
       eventOccurredAt.getTime() < existing.lastEventAt.getTime();
 
-    // (c) Upsert the source row, unless stale. Only fields the caller actually
+    const isRefused = !isStale && !!existing && !!mayReplace && !mayReplace(existing);
+
+    // (c) Upsert the source row, unless stale or refused. Only fields the caller actually
     // provides are written on update, so an event that omits e.g. externalId
     // does not wipe a previously stored value.
-    if (!isStale) {
+    if (!isStale && !isRefused) {
       const writeFields = {
         status,
         ...(externalId !== undefined ? { externalId } : {}),
+        ...(environment !== undefined ? { environment } : {}),
         ...(currentPeriodEnd !== undefined ? { currentPeriodEnd } : {}),
         ...(eventOccurredAt !== undefined ? { lastEventAt: eventOccurredAt } : {}),
       };
@@ -92,12 +154,13 @@ export async function applyEntitlementChange(
           source,
           status,
           externalId: externalId ?? null,
+          ...(environment !== undefined ? { environment } : {}),
           currentPeriodEnd: currentPeriodEnd ?? null,
           lastEventAt: eventOccurredAt ?? null,
         },
         update: writeFields,
       });
-    } else {
+    } else if (isStale) {
       console.warn(
         `[entitlement] Stale ${source} event for org ${organizationId} ` +
           `(occurred ${eventOccurredAt?.toISOString()} <= last applied ` +
@@ -105,31 +168,9 @@ export async function applyEntitlementChange(
       );
     }
 
-    // (d) Read the post-write state inside the same transaction.
-    const org = await tx.organization.findUnique({
-      where: { id: organizationId },
-      select: {
-        plan: true,
-        planOverride: true,
-        subscriptions: { select: { status: true } },
-      },
-    });
-    if (!org) {
-      throw new Error(`[entitlement] Organization ${organizationId} vanished mid-transaction`);
-    }
+    // (d) + (e) + (f) Read the post-write state, derive, write if it changed.
+    const { previousPlan, newPlan } = await reconcilePlan(tx, organizationId);
 
-    // (e) Derive the stored plan from override floor + per-source state.
-    const previousPlan = org.plan;
-    const newPlan = derivePlan(org.planOverride, org.subscriptions);
-
-    // (f) Write plan only when it actually changes. planOverride is never touched.
-    if (newPlan !== previousPlan) {
-      await tx.organization.update({
-        where: { id: organizationId },
-        data: { plan: newPlan },
-      });
-    }
-
-    return { previousPlan, newPlan, applied: !isStale };
+    return { previousPlan, newPlan, applied: !isStale && !isRefused };
   });
 }

@@ -3,10 +3,9 @@ import type { PlanType } from '@prisma/client';
 // ============================================================================
 // THE iOS APP IS HELD TO THE FREE TIER.
 // ============================================================================
-// The iOS app offers nothing to buy, so it must not give access to a plan
-// bought elsewhere (App Store Review Guideline 3.1.1, rejection of 1.0 (35)
-// on 2026-11-07). The web and the Android app keep the stored plan exactly as
-// before.
+// The iOS app offers nothing to buy yet, so it does not give access to a plan
+// bought elsewhere (App Store Review Guideline 3.1.1). The web and the Android
+// app keep the stored plan exactly as before.
 //
 // This is a READ-TIME VIEW. The stored Organization.plan and planOverride are
 // never written here: billing, webhooks and every other platform read the
