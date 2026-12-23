@@ -10,7 +10,7 @@ export type NotificationEffect =
   | 'grant'
   /** Over: inactive now. */
   | 'end'
-  /** Money returned: inactive now, and the refund is remembered. */
+  /** Money returned: remembered, and inactive now if it covers the stored period. */
   | 'refund'
   /** The refund was taken back: active again until the signed end date. */
   | 'reverse_refund'

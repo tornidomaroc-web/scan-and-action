@@ -331,6 +331,33 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       expect((await notify('REFUND_REVERSED', { ...t, signedDate: Date.now() })).body.outcome).toBe('applied');
       expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(grace) });
     });
+    for (const first of ['the refund', 'the new purchase']) {
+      it(`refunded and bought again days later, ${first} delivered first: Pro`, async () => {
+        const a = await workspace();
+        const t = bought(a, { expiresDate: Date.now() + 25 * DAY, signedDate: Date.now() - 5 * DAY });
+        await post(a, t);
+        const at = Date.now() - DAY;
+        const again = renewed(t, { expiresDate: Date.now() + 30 * DAY });
+        const steps = [() => notify('REFUND', refunded(t, at), { signedDate: at }), () => notify('SUBSCRIBED', again, { subtype: 'RESUBSCRIBE' })];
+        for (const step of first === 'the refund' ? steps : steps.reverse()) await step();
+        expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(again.expiresDate) });
+        expect(await planOf(a)).toBe('PRO');
+      });
+    }
+    it('a period extended after its refund was reversed, then refunded again: that ends it too', async () => {
+      const ago = (minutes: number) => Date.now() - minutes * MINUTE;
+      const a = await workspace();
+      const t = bought(a, { expiresDate: Date.now() + 5 * DAY, signedDate: ago(60) });
+      await post(a, t);
+      await notify('REFUND', refunded(t, ago(50)), { signedDate: ago(50) });
+      await notify('REFUND_REVERSED', { ...t, signedDate: ago(40) }, { signedDate: ago(40) });
+      const extended = { ...t, expiresDate: Date.now() + 65 * DAY, signedDate: ago(30) };
+      await post(a, extended);
+      expect(await planOf(a)).toBe('PRO'); // CONTROL
+      expect((await notify('REFUND', refunded(extended))).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('FREE');
+      expect((await post(a, extended)).status).toBe(422);
+    });
     it('in Sandbox, where a month lasts minutes, the running period stays as well', async () => {
       const a = await workspace();
       const first = { ...bought(a, { expiresDate: Date.now() - MINUTE, signedDate: Date.now() - 6 * MINUTE }), environment: 'Sandbox' };

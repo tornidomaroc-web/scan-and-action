@@ -30,9 +30,11 @@ const SHORTEST_PERIOD_MS = 27 * 24 * 60 * 60 * 1000;
  * True when refunding the period that ends at `refunded` also ends what runs until
  * `end`: that period itself, an earlier one, or the grace period after it.
  *
- * A later period was paid for separately and ends at least one month after the
- * refunded one. An end date nearer than that can only be
- * a grace period, which nobody paid for. Sandbox squeezes a month into minutes,
+ * A later RENEWAL was paid for separately and ends at least one month after the
+ * refunded period, so a nearer end date is taken for its grace period, which
+ * nobody paid for. A purchase made again soon after a refund can also end that
+ * near; it is let through because Apple signed it after the refund
+ * (isBlockedByRefund), not by this rule. Sandbox squeezes a month into minutes,
  * so there the dates are compared as they are. A missing date cannot be told
  * apart, so it counts as covered.
  */
@@ -93,7 +95,10 @@ interface RefundEvent {
 
 const later = (a: Date | null | undefined, b: Date): Date => (a && a.getTime() > b.getTime() ? a : b);
 
-/** Notices can arrive in any order, so each date only ever moves forward. */
+/**
+ * Notices can arrive in any order, so each date only ever moves forward. That
+ * includes the end of the period: Apple can extend one after a reversal.
+ */
 async function record(tx: Tx, field: 'refundedAt' | 'reversedAt', { at, ...event }: RefundEvent): Promise<void> {
   const { environment, transactionId } = event;
   const where = { environment_transactionId: { environment, transactionId } };
@@ -101,7 +106,10 @@ async function record(tx: Tx, field: 'refundedAt' | 'reversedAt', { at, ...event
   await tx.appStoreRefund.upsert({
     where,
     create: { ...event, [field]: at },
-    update: { [field]: later(known?.[field], at) },
+    update: {
+      [field]: later(known?.[field], at),
+      ...(event.periodEnd ? { periodEnd: later(known?.periodEnd, event.periodEnd) } : {}),
+    },
   });
 }
 

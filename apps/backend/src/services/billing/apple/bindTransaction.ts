@@ -45,16 +45,16 @@ export const APPLE_TRANSACTION_OPTIONS = { timeout: 20_000, maxWait: 5_000 };
  * When the stored App Store row must stay. Asked under the workspace lock.
  *
  * - Production always replaces Sandbox.
- * - Sandbox waits until the Production period is over, WHATEVER its status. A
- *   refunded Production row is INACTIVE with its end date still ahead; letting
- *   a sandbox purchase erase it would also erase the memory of the refund, and
- *   the pre-refund transaction could then be posted again.
+ * - Sandbox waits until the Production period is over, WHATEVER its status:
+ *   a refunded Production row is INACTIVE with its end date still ahead, and a
+ *   sandbox purchase must not stand in for it.
  * - Within one environment the END DATE decides, not the signing date: an older
  *   period never shortens a live one, and a renewal or a second subscription is
  *   not lost because the device signed or posted things out of order.
- * - The signing date decides only for a subscription marked INACTIVE: the same
- *   subscription returns only with something Apple signed after that mark, for a
- *   period that is still running. The 24 hours allowed to a late renewal are for
+ * - The signing date decides only for a subscription marked INACTIVE: the
+ *   period that was ended returns only with something Apple signed after that
+ *   mark, while it is still running. (A later period also returns with an earlier
+ *   signature: isLaterPeriod, asked beside this.) The 24 hours allowed to a late renewal are for
  *   a row nobody has ended.
  */
 export function mayReplaceAppleRow(

@@ -156,7 +156,7 @@ describe('the pure rules', () => {
     const days = (n: number) => at(n * 24 * 60 * 60 * 1000);
     const refund = { refundedAt: at(0), reversedAt: null, periodEnd: days(0) };
     const covered = (end: Date, environment: 'PRODUCTION' | 'SANDBOX') => refundCovering([refund], end, environment) !== null;
-    // Up to the shortest month it can only be the grace period of the refunded one.
+    // Nearer than the shortest month it is taken for the grace period of the refunded one.
     expect([days(-30), days(0), days(16), days(28 - 1 / 24), days(31)].map((d) => covered(d, 'PRODUCTION'))).toEqual([true, true, true, false, false]);
     expect([days(0), at(1)].map((d) => covered(d, 'SANDBOX'))).toEqual([true, false]);
     // Without a date it cannot be told apart, so it covers.
