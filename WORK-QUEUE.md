@@ -70,6 +70,46 @@
   6. Submission, once design steps 1 to 5 are done and every APPLE TRACK blocker
      is closed.
 
+## NOW 2026-12-23 — In-App Purchase (route A): four PRs, backend first
+
+Pro is sold in the iOS app through In-App Purchase (decided 2026-11-25, see
+below), with our own StoreKit plugin in Swift beside `DocumentScannerPlugin.swift`
+rather than a package. Four code PRs, squash-merged in this order:
+
+1. **Backend: verify App Store transactions (#352).** `APP_STORE` billing
+   source, one workspace per Apple subscription, an enforced end date, and
+   `POST /api/billing/apple/transaction`. Off until `APPLE_IAP_ENABLED` is
+   `true` on the backend: until then the route answers 503 and writes nothing.
+   Anchor: `apps/backend/src/services/billing/apple/`.
+2. **Backend: App Store Server Notifications.** Renewals, expiry, refunds and
+   revocations, on the same switch. Its record of a refund outlives the
+   workspace.
+3. **iOS: the StoreKit bridge**, used by no screen yet, and version 1.2. It also
+   rewords the header comment of `apps/frontend/tests/iosFreeTier.test.tsx`:
+   any merge that touches `apps/frontend/**` starts an iOS build, so that edit
+   waits for a PR that spends one anyway.
+4. **iOS: the paywall**, the legal texts, and the free-tier clamp lifted for
+   builds that can sell Pro.
+
+PRs 1 and 2 touch no `apps/frontend/**` file and start no `ios-testflight.yml`
+run. **Merge order:** this board PR, then PR 1. **The switch goes on after PR 2
+is deployed and its notification addresses are entered in App Store Connect,
+and before the first sandbox purchase; not before.**
+**CHECK 2027-01-06:** PR 1 is merged and `GET /api/version` serves it, or this
+line says why not.
+
+**Open, found on the way:**
+- **A 401 "Invalid signature" on the Paddle webhook sends no Discord alert.**
+  It leaves one `console.warn` (`Invalid signature received` in
+  `webhookController.ts`), so a mismatched secret is silent until somebody reads
+  the log. To do: one alert, rate limited, because anybody can post to a public
+  address. **CHECK 2027-01-15.**
+- **`scripts/backfillSubscriptions.ts` must not be run again once an App Store
+  row exists.** It gives a Paddle row to every PRO workspace without an
+  override, which would leave an App Store subscriber on PRO for good. To do:
+  skip workspaces that hold an `APP_STORE` row, or delete the script; its one
+  run is done. **CHECK 2027-01-15.**
+
 ## NOW 2026-12-06 — Android Google sign-in fix (#350); versionCode 7 waits for it and for the SHA-1 reading
 
 **#350 fixes the two causes recorded below under "NOW 2026-12-05", at the root,
@@ -204,7 +244,7 @@ Readings before upload:
 - Play, re-read on the day: App bundle explorer, every track and draft,
   shows no code 7 already used.
 
-## NOW 2026-11-25 (later) — store pages for App Store Connect (#346); the resubmission is build 42
+## NOW 2026-11-25 (later) — store pages for App Store Connect (#346); the store build is 42
 
 **PR #346 (frontend only).** Two new public pages, for App Store Connect's
 fields:
@@ -223,7 +263,7 @@ shows only when `/user/me` returns `hasActiveBilling`.
 Anchor: `tests/iosNoPlanWording.test.tsx` (`IOS_HINTS`, `STORE_PAGES`,
 controls D and E). Its merge starts one `ios-testflight.yml` run.
 
-**Decided by the owner, 2026-11-25: build 42, not 41, is the resubmission.**
+**Decided by the owner, 2026-11-25: build 42, not 41, goes to the store.**
 Build 41 does not carry #346.
 
 **Merge order:** this board PR first (board-only: no `ios-testflight.yml`
@@ -244,9 +284,8 @@ or this list says which step waits and why.
 
 ## NOW 2026-11-25 — iOS: no plan wording on any screen (#344); In-App Purchase is route A
 
-**App Review answered 1.1 (40) on 2026-11-25: not approved.** Instruments as
-in "NOW 2026-11-07" below: `/iris/v1/reviewSubmissions/<id>` → `state`, and
-the Resolution Center thread.
+**The state of the iOS submission** is read in App Store Connect, never here.
+Instrument: `/iris/v1/reviewSubmissions/<id>` → `state`.
 
 **Decided by the owner, 2026-11-25: route A.** Pro is offered in the iOS app
 through In-App Purchase. This replaces "In-App Purchase is out of scope for
@@ -275,14 +314,10 @@ allowed words, and "unlimited" stays banned.
 
 ## NOW 2026-11-07 — the iOS app on the free tier; then 1.1 to App Review
 
-**Apple, read 2026-11-07.** App Review answered submission
-`168c9ede-0343-49f9-9769-75465a15e70d` under Guideline 3.1.1 (In-App
-Purchase): the iOS app gives access to a plan bought outside the app, and
-that plan is not offered through In-App Purchase. Instruments, from the
-signed-in App Store Connect page: `/iris/v1/reviewSubmissions/<id>` →
-`state`; `/iris/v1/apps/<appId>/appStoreVersions` → `appStoreState`; the
-Resolution Center thread's messages, as in "NOW 2026-10-26". The submission
-page is the only place Apple's attached screenshot shows.
+**Instruments for the iOS submission**, from the signed-in App Store Connect
+page: `/iris/v1/reviewSubmissions/<id>` → `state`;
+`/iris/v1/apps/<appId>/appStoreVersions` → `appStoreState`. What they answer is
+not copied here.
 
 **Decided by the owner, 2026-11-07.** The iOS app serves every workspace the
 free tier and names no plan, no Pro and nothing to buy. In-App Purchase is
@@ -316,7 +351,7 @@ and `isIOSApp` in `apps/frontend/src/native/shell.ts`. Its merge starts one
    train, so a 1.0 version cannot take them.
 2. **App Store Connect › App Review Information › Notes:** say that the iOS
    app is free, with 10 scans per workspace, and offers nothing to buy.
-3. A reply in the Resolution Center (the session drafts it), then Resubmit.
+3. Submit the version.
 **CHECK 2026-11-12:** the version reads 1.1 with the new build attached, or
 this list says which step waits and why.
 
@@ -550,8 +585,8 @@ listed the key as "previously used" (still verifying tokens).
 
 ### The rotation, 2026-10-23 to 2026-10-26
 
-The secrets in the table below are replaced; Paddle rotation is a separate
-sitting. Two deploys, not one: the database
+The secrets in the table below are replaced; the Paddle webhook secret was
+rotated in its own sitting (done 2026-12-23). Two deploys, not one: the database
 password reset cuts new connections for the running process, so it needed its
 own redeploy right after it. No value, hash or partial key appears here.
 
@@ -590,7 +625,7 @@ own redeploy right after it. No value, hash or partial key appears here.
 **What remains:**
 - The old Discord webhook "Scan Action Alerts": deleted by the owner on
   2026-10-26 (his statement; Discord has no call this repository makes).
-- Paddle rotation: a separate sitting.
+- Paddle webhook secret rotation: **done 2026-12-23.**
 - Tidying outside this rotation: security hardening item 4, in the private
   record.
 - The new Apple key's first real use (see the table).
