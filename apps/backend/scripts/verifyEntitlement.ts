@@ -17,7 +17,7 @@
  * so the gate proves the data matches the runtime contract.
  */
 import { PrismaClient } from '@prisma/client';
-import { derivePlan } from '../src/services/entitlement/derivePlan';
+import { derivePlan, SUBSCRIPTION_STATE_SELECT } from '../src/services/entitlement/derivePlan';
 
 const prisma = new PrismaClient();
 
@@ -27,14 +27,24 @@ async function main() {
       id: true,
       plan: true,
       planOverride: true,
-      subscriptions: { select: { status: true } },
+      subscriptions: { select: SUBSCRIPTION_STATE_SELECT },
     },
   });
 
+  const now = new Date();
   let mismatches = 0;
+  let awaitingCorrection = 0;
   for (const org of orgs) {
-    const derived = derivePlan(org.planOverride, org.subscriptions);
+    const derived = derivePlan(org.planOverride, org.subscriptions, now);
     if (derived !== org.plan) {
+      // An App Store period that ended with nobody looking yet: the next read of
+      // the workspace corrects the stored plan (settleLapsedPlan.ts). Judged by
+      // status alone, the row still explains the stored value.
+      const byStatus = derivePlan(org.planOverride, org.subscriptions.map(({ status }) => ({ status })), now);
+      if (byStatus === org.plan) {
+        awaitingCorrection++;
+        continue;
+      }
       mismatches++;
       console.error(
         `[verify][MISMATCH] org=${org.id} stored=${org.plan} derived=${derived} ` +
@@ -46,6 +56,7 @@ async function main() {
 
   console.log(`[verify] Organizations checked : ${orgs.length}`);
   console.log(`[verify] Mismatches            : ${mismatches}`);
+  console.log(`[verify] App Store period over, stored plan not yet corrected: ${awaitingCorrection}`);
 
   if (mismatches > 0) {
     console.error(

@@ -4,6 +4,7 @@ import { formatErrorForLog } from '../redaction';
 import { IngestionService } from '../services/ingestion/ingestionService';
 import { uploadToSupabase } from '../services/storage/supabaseStorage';
 import { effectivePlan } from '../services/entitlement/clientPlatform';
+import { LAPSE_SUBSCRIPTIONS_SELECT, settleLapsedPlan } from '../services/entitlement/settleLapsedPlan';
 
 const ingestionService = new IngestionService(prisma);
 
@@ -28,12 +29,17 @@ export class UploadController {
 
       // Early guard for FREE plan limits. The plan is the one this request is
       // served under: the iOS app is held to FREE whatever is stored
-      // (services/entitlement/clientPlatform.ts). Nothing here writes it.
+      // (services/entitlement/clientPlatform.ts), and that clamp is never
+      // written. What IS written is the end of an App Store period: the scan
+      // charge below reads the stored plan, so a lapsed one is corrected here
+      // before the scan starts (services/entitlement/settleLapsedPlan.ts).
       const organization = await prisma.organization.findUnique({
         where: { id: organizationId },
-        select: { plan: true, scanCount: true }
+        select: { plan: true, scanCount: true, planOverride: true, subscriptions: LAPSE_SUBSCRIPTIONS_SELECT }
       });
-      const plan = organization ? effectivePlan(organization.plan, req) : undefined;
+      const plan = organization
+        ? effectivePlan(await settleLapsedPlan(organizationId!, organization), req)
+        : undefined;
 
       // The message is neutral: no client renders it (the frontend maps the
       // code, lib/uploadErrors.ts), and it names no plan to buy.

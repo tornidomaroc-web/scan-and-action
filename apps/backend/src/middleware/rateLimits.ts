@@ -97,3 +97,17 @@ export const accountDeletionLimiter = rateLimit({
   keyGenerator: (req: Request) => req.user?.id || ipKeyGenerator(req.ip || ''),
   message: limitResponse('Too many account-deletion attempts. Please wait a while and try again.')
 });
+
+/**
+ * App Store transaction limiter: 60 / 15 min, keyed per authenticated user.
+ * A purchase posts one transaction and Restore posts a handful. Each one costs
+ * certificate checks and a workspace lock, so a script must not post freely.
+ */
+export const appleTransactionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req: Request) => req.user?.id || ipKeyGenerator(req.ip || ''),
+  message: limitResponse('Too many purchase checks. Please wait a few minutes and try again.')
+});
