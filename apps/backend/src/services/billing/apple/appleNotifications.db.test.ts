@@ -410,6 +410,60 @@ describe.skipIf(!h.enabled)('App Store Server Notifications on Postgres', () => 
       expect(await appleRow(a)).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: new Date(next.expiresDate) });
       expect(await planOf(a)).toBe('PRO');
     });
+    it('a refund delivered after a later notice that paid for nothing still ends the row', async () => {
+      const ago = (minutes: number) => Date.now() - minutes * MINUTE;
+      for (const between of ['REFUND_REVERSED', 'DID_FAIL_TO_RENEW']) {
+        const a = await workspace();
+        const t = bought(a, { expiresDate: ago(60), signedDate: ago(60 * 24 * 30) });
+        await stored(a, t);
+        const next = renewed(t, { signedDate: ago(50) });
+        await notify('DID_RENEW', next, { signedDate: ago(50) });
+        const late = signNotification(authority, 'REFUND', refunded(next, ago(30)), { signedDate: ago(30) });
+        if (between === 'REFUND_REVERSED') {
+          await notify('REFUND', refunded(t, ago(40)), { signedDate: ago(40) });
+          expect((await notify('REFUND_REVERSED', { ...t, signedDate: ago(20) }, { signedDate: ago(20) })).body.outcome).toBe('applied');
+        } else {
+          expect((await notify('DID_FAIL_TO_RENEW', next, {
+            subtype: 'GRACE_PERIOD', signedDate: ago(20), renewal: { gracePeriodExpiresDate: next.expiresDate + DAY },
+          })).body.outcome).toBe('applied');
+        }
+        expect(await planOf(a)).toBe('PRO'); // CONTROL
+        expect((await deliver(late)).body.outcome).toBe('applied');
+        expect(await planOf(a)).toBe('FREE');
+      }
+    });
+    it('two refunds, both reversed, in any order of delivery, give the running period back', async () => {
+      const ago = (minutes: number) => Date.now() - minutes * MINUTE;
+      const a = await workspace();
+      const t = bought(a, { signedDate: ago(60) });
+      const older = { ...t, transactionId: `${t.transactionId}0`, expiresDate: ago(60 * 24 * 40) };
+      await post(a, t);
+      await notify('REFUND', refunded(t, ago(40)), { signedDate: ago(40) });
+      await notify('REFUND', refunded(older, ago(20)), { signedDate: ago(20) });
+      await notify('REFUND_REVERSED', { ...older, signedDate: ago(10) }, { signedDate: ago(10) });
+      expect(await planOf(a)).toBe('FREE'); // CONTROL: one refund still stands
+      expect((await notify('REFUND_REVERSED', { ...t, signedDate: ago(30) }, { signedDate: ago(30) })).body.outcome).toBe('applied');
+      expect(await planOf(a)).toBe('PRO');
+    });
+    it('a purchase that arrives after an EXPIRED signed later: a person is told, and a fresh copy gives Pro', async () => {
+      const a = await workspace();
+      const t = bought(a, { expiresDate: Date.now() - HOUR, signedDate: Date.now() - 30 * DAY });
+      await stored(a, t);
+      const next = renewed(t, { signedDate: Date.now() - MINUTE });
+      expect((await notify('EXPIRED', t)).body.outcome).toBe('applied');
+      expect((await notify('SUBSCRIBED', next, { subtype: 'RESUBSCRIBE' })).body.outcome).toBe('refused');
+      expect(h.alert).toHaveBeenCalledTimes(1);
+      expect((await post(a, { ...next, signedDate: Date.now() })).body).toMatchObject({ plan: 'PRO', applied: true });
+    });
+    it('a shorter plan bought while a longer period is stored: a person is told', async () => {
+      const a = await workspace();
+      const yearly = bought(a, { expiresDate: Date.now() + 300 * DAY, signedDate: Date.now() - DAY });
+      await post(a, yearly);
+      const monthly = { ...yearly, transactionId: `${yearly.transactionId}1`, expiresDate: Date.now() + 30 * DAY, signedDate: Date.now() };
+      expect((await notify('SUBSCRIBED', monthly, { subtype: 'RESUBSCRIBE' })).body.outcome).toBe('refused');
+      expect(h.alert).toHaveBeenCalledTimes(1);
+      expect(await planOf(a)).toBe('PRO');
+    });
     it('a late EXPIRED, or a late failed renewal, for the old period does not touch the new one', async () => {
       const a = await workspace();
       const t = bought(a, { expiresDate: Date.now() - MINUTE, signedDate: Date.now() - 30 * DAY });

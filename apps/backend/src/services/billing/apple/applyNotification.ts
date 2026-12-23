@@ -79,7 +79,7 @@ export async function applyAppleNotification(
   if (bound && organizationId) await afterBound(organizationId, bound.transaction, bound.result);
   if (outcome === 'refused') {
     console.warn(`[AppleNotification][ALERT] Paid App Store event NOT applied: ${detail} (${uuid})`);
-    void sendDiscordAlert('Paid App Store event NOT applied: somebody paid and no workspace was given Pro.', {
+    void sendDiscordAlert('Paid App Store event NOT applied: somebody paid, and this purchase gave no workspace anything.', {
       reason: detail,
       notification: name,
       notification_uuid: uuid,
@@ -120,9 +120,10 @@ const HANDLERS: Record<NotificationEffect, Handler> = {
     await recordReversal(tx, { ...subject, environment: notification.environment, at: notification.signedAt });
     // The refund may have been of an earlier period and still have ended the one
     // that is running. That one comes back first, unless another refund stands.
+    // The refund records settle the order here, not the row's last event.
     const refundedAt = await readRefundInForce(tx, notification.environment, subject.originalTransactionId);
     const restored = await markStoredRow(tx, notification, subject, { status: 'ACTIVE' }, (stored) =>
-      !refundedAt && stored.status === 'INACTIVE' && isInOrder(stored, notification.signedAt) &&
+      !refundedAt && stored.status === 'INACTIVE' &&
       !!stored.currentPeriodEnd && stored.currentPeriodEnd.getTime() > now.getTime());
     const granted = await grant(tx, notification, now);
     return restored.outcome === 'applied' && granted.outcome !== 'applied' ? restored : granted;
@@ -174,6 +175,12 @@ async function grant(tx: Tx, notification: VerifiedAppleNotification, now: Date)
 
   const result = await bindInTransaction(tx, holder.id, transaction, now, { holderNeedsNoToken: true });
   if (result.outcome === 'bound') {
+    // Paid for and running, yet the stored row stays: it ends later (two
+    // subscriptions, or a shorter plan bought after a refund we have not heard
+    // of), or Apple signed an ending after this purchase.
+    if (!result.applied && transaction.environment === 'PRODUCTION' && transaction.expiresAt.getTime() > now.getTime()) {
+      return { outcome: 'refused', organizationId: holder.id, detail: 'a later end or a later ending is already stored' };
+    }
     return { outcome: result.applied ? 'applied' : 'unchanged', organizationId: holder.id, bound: { transaction, result } };
   }
   // A refund that came later than this purchase: the money went back.
@@ -209,10 +216,13 @@ async function markStoredRow(
   if (!holder) return { outcome: 'unchanged', organizationId: null, detail: 'no workspace holds it' };
 
   const { environment, signedAt } = notification;
+  // Only an ending moves the row's clock. A notice that brings no new payment
+  // must not make a refund signed before it, and delivered after it, look old.
+  const clock = change.status === 'INACTIVE' ? { eventOccurredAt: signedAt } : {};
   const { applied } = await applyEntitlementChangeInTransaction(tx, {
     organizationId: holder.id,
     source: 'APP_STORE',
-    eventOccurredAt: signedAt,
+    ...clock,
     ...change,
     mayReplace: (stored) =>
       stored.externalId === subject.originalTransactionId &&
