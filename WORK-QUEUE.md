@@ -76,13 +76,15 @@ Pro is sold in the iOS app through In-App Purchase (decided 2026-11-25, see
 below), with our own StoreKit plugin in Swift beside `DocumentScannerPlugin.swift`
 rather than a package. Four code PRs, squash-merged in this order:
 
-1. **Backend: verify App Store transactions (#352).** `APP_STORE` billing
+1. **Backend: verify App Store transactions (#352): MERGED 2026-12-23**, squash
+   `5a043855`. `GET /api/version` answers what is live. `APP_STORE` billing
    source, one workspace per Apple subscription, an enforced end date, and
    `POST /api/billing/apple/transaction`. Off until `APPLE_IAP_ENABLED` is
    `true` on the backend: until then the route answers 503 and writes nothing.
    Anchor: `apps/backend/src/services/billing/apple/`.
-2. **Backend: App Store Server Notifications.** Renewals, expiry, refunds and
-   revocations, on the same switch. Its record of a refund outlives the
+2. **Backend: App Store Server Notifications (#354): IN PROGRESS, open.**
+   Renewals, expiry, refunds and revocations at `POST /api/webhook/apple`, on
+   the same switch. Its record of a refund (`AppStoreRefund`) outlives the
    workspace.
 3. **iOS: the StoreKit bridge**, used by no screen yet, and version 1.2. It also
    rewords the header comment of `apps/frontend/tests/iosFreeTier.test.tsx`:
@@ -92,10 +94,10 @@ rather than a package. Four code PRs, squash-merged in this order:
    builds that can sell Pro.
 
 PRs 1 and 2 touch no `apps/frontend/**` file and start no `ios-testflight.yml`
-run. **Merge order:** this board PR, then PR 1. **The switch goes on after PR 2
+run. **The switch goes on after PR 2
 is deployed and its notification addresses are entered in App Store Connect,
 and before the first sandbox purchase; not before.**
-**CHECK 2027-01-06:** PR 1 is merged and `GET /api/version` serves it, or this
+**CHECK 2027-01-06:** PR 2 is merged and `GET /api/version` serves it, or this
 line says why not.
 
 **Open, found on the way:**
@@ -109,15 +111,24 @@ line says why not.
   override, which would leave an App Store subscriber on PRO for good. To do:
   skip workspaces that hold an `APP_STORE` row, or delete the script; its one
   run is done. **CHECK 2027-01-15.**
-- **CI has no Postgres.** The 26 App Store database tests
-  (`apps/backend/src/services/billing/apple/appleBilling.db.test.ts`) run only
-  locally; CI skips them and stays green. To do: add a Postgres service to the
+- **CI has no Postgres.** The App Store database tests (`appleBilling.db.test.ts`,
+  and `appleNotifications.db.test.ts` once PR 2 merges, both in
+  `apps/backend/src/services/billing/apple/`) run only locally; CI skips them
+  and stays green. To do: add a Postgres service to the
   backend job, keeping the job's name byte for byte. **CHECK 2027-01-15.**
 
-**Decided by the owner, 2026-12-23, for PR 2:** a lapsed App Store row may move
-to a second workspace when the same Apple subscription is bought there. Both
-must be true: the first workspace's row has lapsed, and the signed
-`appAccountToken` names the buyer's workspace. Otherwise the 409 stands.
+**Decided by the owner, 2026-12-23, for PR 2:**
+- **Lapsed.** A lapsed App Store row may move to a second workspace when the same
+  Apple subscription is bought there. Both must be true: the first workspace's
+  row has lapsed, and the signed `appAccountToken` names the buyer's workspace.
+  Otherwise the 409 stands.
+- **Refunded.** A refunded row may move the same way, but only for a transaction
+  Apple signed after the refund. The refund is remembered by Apple's original
+  transaction id, apart from the workspace, so a refunded transaction never
+  grants Pro again, account deletion and a new sign-up included.
+- **No `appAccountToken`.** A renewal or an offer redemption without one is
+  accepted only for the workspace that already holds that subscription.
+  Otherwise it is refused with an alert.
 
 ## NOW 2026-12-06 — Android Google sign-in fix (#350); versionCode 7 waits for it and for the SHA-1 reading
 
