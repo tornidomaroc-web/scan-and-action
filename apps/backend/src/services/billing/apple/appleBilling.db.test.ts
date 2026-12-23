@@ -11,22 +11,26 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // plan that another file reads. A mock would agree with whatever it was told,
 // so these run on the real routes, the real scan charge and a real database.
 //
-// They are SKIPPED unless TEST_DATABASE_URL is set, and refuse any host but
-// this machine. To run them:
+// They are SKIPPED unless BILLING_TEST_DATABASE_URL is set, and refuse any host
+// but this machine. CI has no database, so it skips them; what can be checked
+// without one is in appleBilling.test.ts. The variable is not TEST_DATABASE_URL
+// on purpose: accountController.integration.test.ts empties every table of that
+// database while it runs. To run these:
 //
 //   docker run -d --name sa-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
 //     -p 127.0.0.1:55432:5432 postgres:17-alpine
-//   export TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/postgres
-//   DATABASE_URL=$TEST_DATABASE_URL DIRECT_URL=$TEST_DATABASE_URL npx prisma migrate deploy
+//   export BILLING_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/postgres
+//   DATABASE_URL=$BILLING_TEST_DATABASE_URL DIRECT_URL=$BILLING_TEST_DATABASE_URL npx prisma migrate deploy
 //   npx vitest run src/services/billing/apple/appleBilling.db.test.ts
 // ============================================================================
 
 const h = vi.hoisted(() => {
-  const url = process.env.TEST_DATABASE_URL;
+  const url = process.env.BILLING_TEST_DATABASE_URL;
   if (url) {
-    const host = new URL(url).hostname;
-    if (host !== '127.0.0.1' && host !== 'localhost') {
-      throw new Error('TEST_DATABASE_URL must point at this machine; these tests write.');
+    const { hostname, searchParams } = new URL(url);
+    // Prisma lets a ?host= parameter override the host in front of it.
+    if ((hostname !== '127.0.0.1' && hostname !== 'localhost') || searchParams.has('host')) {
+      throw new Error('BILLING_TEST_DATABASE_URL must point at this machine; these tests write.');
     }
     // Set before prismaClient is imported, and over anything a .env supplied.
     process.env.DATABASE_URL = url;
@@ -151,7 +155,7 @@ describe.skipIf(!h.enabled)('App Store billing on Postgres', () => {
   it('CONTROL 1: a test authority gets 401; the same transaction passes where that authority is trusted', async () => {
     const a = await workspace();
     const signed = sign(a);
-    expect(await post(a, signed, false)).toEqual({ status: 401, body: { error: 'APPLE_TRANSACTION_INVALID' } });
+    expect(await post(a, signed, false)).toEqual({ status: 401, body: { error: 'APPLE_TRANSACTION_INVALID', reason: 'verification_failure' } });
     expect(await appleRow(a)).toBeNull();
     expect(await post(a, signed)).toMatchObject({ status: 200, body: { plan: 'PRO', applied: true, environment: 'PRODUCTION' } });
     expect((await org(a)).plan).toBe('PRO');
@@ -180,6 +184,7 @@ describe.skipIf(!h.enabled)('App Store billing on Postgres', () => {
     expect((await post(a, sign(a, { originalTransactionId: id }))).status).toBe(200);
     expect((await post(b, sign(b, { originalTransactionId: id }))).status).toBe(409);
     expect((await org(b)).plan).toBe('FREE');
+    expect(h.alert).toHaveBeenCalledTimes(1); // B paid: a person is told
   });
 
   it('a deleted workspace gives it up: the person’s new workspace can restore, once', async () => {
@@ -209,6 +214,54 @@ describe.skipIf(!h.enabled)('App Store billing on Postgres', () => {
     expect((await post(a, sign('not-a-uuid'))).status).toBe(403);
     expect(await appleRow(a)).toBeNull();
     expect(h.alert).toHaveBeenCalledTimes(2);
+  });
+
+  it('a repeated refusal alerts once', async () => {
+    const a = await workspace();
+    const signed = sign(a, { appAccountToken: undefined });
+    for (let i = 0; i < 3; i++) expect((await post(a, signed)).status).toBe(403);
+    expect(h.alert).toHaveBeenCalledTimes(1);
+  });
+
+  it('a renewal moves the stored end date, even when it was signed before the last post', async () => {
+    const a = await workspace();
+    const id = `${Date.now()}21`;
+    const [first, second] = [Date.now() + DAY, Date.now() + 31 * DAY];
+    await post(a, sign(a, { originalTransactionId: id, expiresDate: first }));
+    expect((await appleRow(a))?.currentPeriodEnd?.getTime()).toBe(first);
+    const renewal = sign(a, { originalTransactionId: id, expiresDate: second, signedDate: Date.now() - HOUR });
+    expect((await post(a, renewal)).body).toMatchObject({ applied: true, plan: 'PRO' });
+    expect(await appleRow(a)).toMatchObject({ externalId: id, currentPeriodEnd: new Date(second) });
+    // The old period posted again does not take it back.
+    expect((await post(a, sign(a, { originalTransactionId: id, expiresDate: first }))).body.applied).toBe(false);
+    expect((await appleRow(a))?.currentPeriodEnd?.getTime()).toBe(second);
+  });
+
+  it('a second subscription signed long ago replaces a lapsed one, id and all', async () => {
+    const a = await workspace();
+    const [x, y] = [`${Date.now()}31`, `${Date.now()}32`];
+    await post(a, sign(a, { originalTransactionId: x }));
+    await prisma.subscription.updateMany({ where: { organizationId: a.id }, data: { currentPeriodEnd: new Date(Date.now() - 2 * DAY) } });
+    expect((await me(a)).body.plan).toBe('FREE');
+    expect((await post(a, sign(a, { originalTransactionId: y, signedDate: Date.now() - 40 * DAY }))).body).toMatchObject({ applied: true, plan: 'PRO' });
+    expect((await appleRow(a))?.externalId).toBe(y);
+  });
+
+  it('Production keeps PRO for 24 hours after the signed end, then FREE, read back from the database', async () => {
+    const end = new Date('2027-04-01T10:00:00.000Z');
+    const ws = await workspace({ plan: 'PRO', scanCount: 10 });
+    await prisma.subscription.create({
+      data: { organizationId: ws.id, source: 'APP_STORE', status: 'ACTIVE', environment: 'PRODUCTION', externalId: randomUUID(), currentPeriodEnd: end },
+    });
+    vi.useFakeTimers({ toFake: ['Date'], now: end.getTime() + DAY - 1000 });
+    expect((await me(ws)).body).toMatchObject({ plan: 'PRO', activeSources: ['APP_STORE'], hasActiveBilling: true });
+    expect((await stats(ws)).body.plan).toBe('PRO');
+    expect((await org(ws)).plan).toBe('PRO');
+    vi.setSystemTime(end.getTime() + DAY + 1000);
+    // Billing stays true: nobody has said the subscription ended.
+    expect((await me(ws)).body).toMatchObject({ plan: 'FREE', activeSources: [], hasActiveBilling: true });
+    expect((await org(ws)).plan).toBe('FREE');
+    expect((await upload(ws)).status).toBe(403);
   });
 
   describe('CONTROL 3: the end of a Sandbox period', () => {
@@ -311,8 +364,11 @@ describe.skipIf(!h.enabled)('App Store billing on Postgres', () => {
     // Signed EARLIER than the sandbox purchase it replaces.
     const tester = await workspace();
     await post(tester, sign(tester, { environment: 'Sandbox' }));
+    const sandboxId = (await appleRow(tester))?.externalId;
     expect((await post(tester, sign(tester, { signedDate: Date.now() - HOUR }))).body.applied).toBe(true);
-    expect((await appleRow(tester))?.environment).toBe('PRODUCTION');
+    const production = await appleRow(tester);
+    expect(production?.environment).toBe('PRODUCTION');
+    expect(production?.externalId).not.toBe(sandboxId);
   });
 
   it('a transaction signed before a refund cannot bring the plan back, nor through a sandbox purchase', async () => {

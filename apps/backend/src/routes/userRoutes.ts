@@ -19,8 +19,10 @@ const router = Router();
  * billing, not an entitlement, so it is the same on every platform.
  *
  * `activeSources` names those sources, and `scansUsed` is the workspace's scan
- * count. An App Store row whose signed period is over is neither active nor a
- * source, and the stored plan is corrected on the way (settleLapsedPlan.ts).
+ * count. An App Store row whose signed period is over is not a source, and the
+ * stored plan is corrected on the way (settleLapsedPlan.ts). A PRODUCTION one
+ * still counts as billing: while its row is ACTIVE nobody has told us it ended,
+ * and Apple may be retrying the charge.
  */
 router.get('/me', async (req, res, next) => {
   try {
@@ -33,14 +35,15 @@ router.get('/me', async (req, res, next) => {
 
     const now = new Date();
     const plan = org ? await settleLapsedPlan(organizationId as string, org, now) : undefined;
-    const active = (org?.subscriptions ?? []).filter((s) => !isLapsedAppStoreRow(s, now));
+    const rows = org?.subscriptions ?? [];
+    const active = rows.filter((s) => !isLapsedAppStoreRow(s, now));
 
     return res.json({
       id,
       email,
       organizationId,
       plan: effectivePlan(plan, req),
-      hasActiveBilling: active.length > 0,
+      hasActiveBilling: active.length > 0 || rows.some((s) => s.environment === 'PRODUCTION'),
       activeSources: active.map((s) => s.source),
       scansUsed: org?.scanCount ?? 0
     });

@@ -4,7 +4,7 @@ import { formatErrorForLog } from '../redaction';
 import { sendDiscordAlert } from '../services/discordAlert';
 import { bindAppleTransaction } from '../services/billing/apple/bindTransaction';
 import { isAppleIapEnabled } from '../services/billing/apple/products';
-import { AppleTransactionError, VerifyAppleTransaction } from '../services/billing/apple/verifyTransaction';
+import { AppleTransactionError, VerifiedAppleTransaction, VerifyAppleTransaction } from '../services/billing/apple/verifyTransaction';
 import { effectivePlan } from '../services/entitlement/clientPlatform';
 
 // A signed transaction carries three certificates and is about 5 KB.
@@ -19,12 +19,32 @@ export const requireAppleIapEnabled: RequestHandler = (_req, res, next) => {
   next();
 };
 
+// Subscriptions already reported. A client repeats a refused purchase at every
+// launch, and one account must not be able to bury the alert channel. In memory,
+// like the rate limits: one instance, and a restart costs one repeated alert.
+const alerted = new Set<string>();
+const MAX_ALERTED = 1_000;
+
+/** Tell a person, once per subscription, that a paid purchase was not applied. */
+function alertPaidButRefused(message: string, organizationId: string, transaction: VerifiedAppleTransaction): void {
+  console.warn(`[AppleBilling][ALERT] ${message} org=${organizationId} environment=${transaction.environment}`);
+  if (alerted.has(transaction.originalTransactionId)) return;
+  if (alerted.size >= MAX_ALERTED) alerted.clear();
+  alerted.add(transaction.originalTransactionId);
+  void sendDiscordAlert(message, {
+    organization_id: organizationId,
+    environment: transaction.environment,
+  }).catch(() => {});
+}
+
 /**
  * POST /api/billing/apple/transaction  { signedTransaction }
  *
  *   200  stored for the caller's workspace (a repeat is 200 too)
  *   400  no signedTransaction in the body
- *   401  APPLE_TRANSACTION_INVALID: not signed by Apple for this app
+ *   401  APPLE_TRANSACTION_INVALID: not signed by Apple for this app. `reason`
+ *        invalid_certificate can also mean an old copy whose signing certificate
+ *        has expired: the client should fetch a fresh one and post again
  *   403  APPLE_ACCOUNT_TOKEN_MISSING: the purchase names no workspace
  *   409  APPLE_SUBSCRIPTION_OWNED: it belongs to another live workspace
  *   422  APPLE_TRANSACTION_NOT_ELIGIBLE: genuine, but expired, revoked,
@@ -47,19 +67,21 @@ export function createAppleTransactionHandler(verify: VerifyAppleTransaction): R
       const result = await bindAppleTransaction(organizationId, transaction);
 
       if (result.outcome === 'owned_by_other') {
-        console.warn(`[AppleBilling] Refused for org ${organizationId}: owned by another workspace`);
+        if (result.boughtForCaller) {
+          alertPaidButRefused(
+            'App Store purchase NOT applied: bought for this workspace, but the subscription is held by another one.',
+            organizationId, transaction
+          );
+        } else {
+          console.warn(`[AppleBilling] Refused for org ${organizationId}: owned by another workspace`);
+        }
         return res.status(409).json({
           error: 'APPLE_SUBSCRIPTION_OWNED',
           message: 'This subscription belongs to another workspace.',
         });
       }
       if (result.outcome === 'no_account_token') {
-        // Someone paid Apple and we cannot tell for whom: a person must look.
-        console.warn(`[AppleBilling][ALERT] Refused for org ${organizationId}: the purchase names no workspace`);
-        void sendDiscordAlert('App Store purchase NOT applied: it names no workspace.', {
-          organization_id: organizationId,
-          environment: transaction.environment,
-        }).catch(() => {});
+        alertPaidButRefused('App Store purchase NOT applied: it names no workspace.', organizationId, transaction);
         return res.status(403).json({
           error: 'APPLE_ACCOUNT_TOKEN_MISSING',
           message: 'This purchase is not linked to a workspace.',
@@ -82,7 +104,7 @@ export function createAppleTransactionHandler(verify: VerifyAppleTransaction): R
         if (error.kind === 'ineligible') {
           return res.status(422).json({ error: 'APPLE_TRANSACTION_NOT_ELIGIBLE', reason: error.reason });
         }
-        return res.status(401).json({ error: 'APPLE_TRANSACTION_INVALID' });
+        return res.status(401).json({ error: 'APPLE_TRANSACTION_INVALID', reason: error.reason });
       }
       console.error(`[AppleBilling] Failed for org ${organizationId}:`, formatErrorForLog(error));
       next(error);

@@ -8,7 +8,7 @@ import type { VerifiedAppleTransaction } from './verifyTransaction';
 export type BindResult =
   | { outcome: 'bound'; plan: PlanType; applied: boolean }
   /** The subscription belongs to another workspace that still exists. */
-  | { outcome: 'owned_by_other' }
+  | { outcome: 'owned_by_other'; boughtForCaller: boolean }
   /** The purchase names no workspace, so nobody can be given it. */
   | { outcome: 'no_account_token' };
 
@@ -20,11 +20,15 @@ export type BindResult =
  *   refunded Production row is INACTIVE with its end date still ahead; letting
  *   a sandbox purchase erase it would also erase the memory of the refund, and
  *   the pre-refund transaction could then be posted again.
- * - Within one environment, an older period never shortens a live one.
+ * - Within one environment the END DATE decides, not the signing date: an older
+ *   period never shortens a live one, and a renewal or a second subscription is
+ *   not lost because the device signed or posted things out of order.
+ * - The signing date decides only for a subscription marked INACTIVE: the same
+ *   subscription returns only with something Apple signed after that mark.
  */
 export function mayReplaceAppleRow(
   stored: StoredSourceRow,
-  incoming: Pick<VerifiedAppleTransaction, 'environment' | 'expiresAt'>,
+  incoming: Pick<VerifiedAppleTransaction, 'originalTransactionId' | 'environment' | 'expiresAt' | 'signedAt'>,
   now: Date
 ): boolean {
   if (stored.environment !== incoming.environment) {
@@ -34,7 +38,14 @@ export function mayReplaceAppleRow(
       now.getTime() >= appStoreAccessEndsAt(stored.environment, stored.currentPeriodEnd).getTime()
     );
   }
-  const live = stored.status === 'ACTIVE' && !isLapsedAppStoreRow({ source: 'APP_STORE', ...stored }, now);
+  if (stored.status === 'INACTIVE') {
+    return (
+      stored.externalId !== incoming.originalTransactionId ||
+      !stored.lastEventAt ||
+      incoming.signedAt.getTime() >= stored.lastEventAt.getTime()
+    );
+  }
+  const live = !isLapsedAppStoreRow({ source: 'APP_STORE', ...stored }, now);
   return !live || incoming.expiresAt.getTime() >= stored.currentPeriodEnd!.getTime();
 }
 
@@ -65,14 +76,17 @@ export async function bindAppleTransaction(
     where: { source: 'APP_STORE', externalId: originalTransactionId },
     select: { organizationId: true, currentPeriodEnd: true },
   });
-  if (owner && owner.organizationId !== organizationId) return { outcome: 'owned_by_other' };
+  // True when Apple's own signature says the caller bought this. A refusal then
+  // leaves somebody who paid without the plan, and a person has to look.
+  const boughtForCaller = appAccountToken === organizationId.toLowerCase();
+  if (owner && owner.organizationId !== organizationId) return { outcome: 'owned_by_other', boughtForCaller };
 
-  if (appAccountToken !== organizationId.toLowerCase()) {
+  if (!boughtForCaller) {
     const named = await prisma.organization.findUnique({
       where: { id: appAccountToken },
       select: { id: true },
     });
-    if (named) return { outcome: 'owned_by_other' };
+    if (named) return { outcome: 'owned_by_other', boughtForCaller };
   }
 
   let result;
@@ -85,12 +99,12 @@ export async function bindAppleTransaction(
       environment,
       currentPeriodEnd: expiresAt,
       eventOccurredAt: signedAt,
-      mayReplace: (stored) => mayReplaceAppleRow(stored, { environment, expiresAt }, now),
+      mayReplace: (stored) => mayReplaceAppleRow(stored, transaction, now),
     });
   } catch (error) {
     // Two workspaces posted it at the same moment and the other one committed.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      return { outcome: 'owned_by_other' };
+      return { outcome: 'owned_by_other', boughtForCaller };
     }
     throw error;
   }

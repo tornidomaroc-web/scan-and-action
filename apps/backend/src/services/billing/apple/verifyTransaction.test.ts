@@ -55,7 +55,9 @@ describe('who signed it', () => {
     );
   });
 
-  for (const junk of ['', 'x', 'a.b.c', '{}', '..']) {
+  // With typ JWT the decoder parses the payload itself, and throws on this one.
+  const typedJunk = `${Buffer.from('{"alg":"ES256","typ":"JWT"}').toString('base64url')}.${Buffer.from('zz').toString('base64url')}.AAAA`;
+  for (const junk of ['', 'x', 'a.b.c', '{}', '..', typedJunk]) {
     it(`junk ${JSON.stringify(junk)} is refused without crashing`, async () => {
       await expect(trusting(junk)).rejects.toEqual(refusal('invalid'));
     });

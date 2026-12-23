@@ -108,11 +108,12 @@ export function createAppleTransactionVerifier(
   return async (signedTransaction, now = new Date()) => {
     // Unverified, and used only to pick which verifier to ask. That verifier
     // then insists that the SIGNED environment is its own.
-    const claimed = jwt.decode(signedTransaction) as { environment?: unknown } | null;
-    const isSandbox = claimed?.environment === Environment.SANDBOX;
-
+    // jwt.decode throws on some malformed tokens, so it stays inside the try.
+    let isSandbox = false;
     let payload: JWSTransactionDecodedPayload;
     try {
+      const claimed = jwt.decode(signedTransaction) as { environment?: unknown } | null;
+      isSandbox = claimed?.environment === Environment.SANDBOX;
       payload = await (isSandbox ? sandbox : production).verifyAndDecodeTransaction(signedTransaction);
     } catch (error) {
       const status = error instanceof VerificationException ? error.status : undefined;

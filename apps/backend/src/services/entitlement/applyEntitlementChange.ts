@@ -26,7 +26,9 @@ export interface EntitlementChangeInput {
   eventOccurredAt?: Date | null;
   /**
    * A source's own rule for when the stored row must stay, asked under the lock.
-   * Returning false leaves the row unchanged; the plan is still reconciled.
+   * It REPLACES the event-time guard, for a source whose order is not decided by
+   * event time alone. Returning false leaves the row unchanged; the plan is
+   * still reconciled.
    */
   mayReplace?: (stored: StoredSourceRow) => boolean;
 }
@@ -125,16 +127,13 @@ export async function applyEntitlementChange(
       where: { organizationId_source: { organizationId, source } },
       select: { status: true, externalId: true, environment: true, currentPeriodEnd: true, lastEventAt: true },
     });
-    // Event times are comparable only within one App Store environment. Every
-    // other source has no environment on either side.
-    const sameEnvironment = (existing?.environment ?? null) === (environment ?? null);
     const isStale =
-      sameEnvironment &&
+      !mayReplace &&
       !!eventOccurredAt &&
       !!existing?.lastEventAt &&
       eventOccurredAt.getTime() < existing.lastEventAt.getTime();
 
-    const isRefused = !isStale && !!existing && !!mayReplace && !mayReplace(existing);
+    const isRefused = !!existing && !!mayReplace && !mayReplace(existing);
 
     // (c) Upsert the source row, unless stale or refused. Only fields the caller actually
     // provides are written on update, so an event that omits e.g. externalId
