@@ -12,8 +12,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // NOTIFICATIONS_TEST_DATABASE_URL is set, and refused for any host but this
 // machine. The header of appleBilling.db.test.ts says how to start a scratch
 // Postgres. Use a SECOND database in it: both files count whole tables, and
-// vitest runs files at the same time. What CI can hold without a database is in
-// appleNotifications.test.ts.
+// vitest runs files at the same time. CI does the same (ci.yml, backend job).
+// What can be checked without a database is in appleNotifications.test.ts.
 // ============================================================================
 
 const h = vi.hoisted(() => {

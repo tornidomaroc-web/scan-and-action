@@ -13,6 +13,21 @@ jobs:
     defaults:
       run:
         working-directory: apps/backend
+    # A throwaway Postgres for the tests that need a real one. It lives and dies
+    # with this job, and its password opens nothing else. Keep the major version
+    # equal to production's (SHOW server_version).
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,7 +37,22 @@ jobs:
           cache-dependency-path: apps/backend/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      # One database per test file: vitest runs files at the same time, two of
+      # these count whole tables and the third empties them. `migrate deploy`
+      # creates a database that does not exist yet.
+      - name: Apply the migrations to the throwaway databases
+        run: |
+          for db in account billing notifications; do
+            export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/$db"
+            DIRECT_URL="$DATABASE_URL" npx prisma migrate deploy
+          done
+      # Without its variable a database test file is skipped and the job stays
+      # green, so a new one needs its database above and its variable here.
       - run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/account
+          BILLING_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/billing
+          NOTIFICATIONS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/notifications
       - run: npm run build
 
   frontend:

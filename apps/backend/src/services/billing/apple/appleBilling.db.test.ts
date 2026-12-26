@@ -12,8 +12,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // so these run on the real routes, the real scan charge and a real database.
 //
 // They are SKIPPED unless BILLING_TEST_DATABASE_URL is set, and refuse any host
-// but this machine. CI has no database, so it skips them; what can be checked
-// without one is in appleBilling.test.ts. The variable is not TEST_DATABASE_URL
+// but this machine. CI sets it (ci.yml, backend job); what can be checked
+// without a database is in appleBilling.test.ts. The variable is not TEST_DATABASE_URL
 // on purpose: accountController.integration.test.ts empties every table of that
 // database while it runs. To run these:
 //
