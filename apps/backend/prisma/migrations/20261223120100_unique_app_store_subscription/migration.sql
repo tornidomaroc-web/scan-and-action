@@ -10,4 +10,4 @@
 -- a small table and cannot meet a duplicate.
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Subscription_app_store_externalId_key" ON "Subscription"("externalId") WHERE "source" = 'APP_STORE';
+CREATE INDEX "Subscription_app_store_externalId_key" ON "Subscription"("externalId") WHERE "source" = 'APP_STORE';
