@@ -15,8 +15,11 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
  *    container (ci.yml, backend job). With it unset (a normal local `npm test`)
  *    the whole suite is describe.skip'd, so no one can accidentally run it
  *    against the prod DATABASE_URL.
- *  - It additionally refuses to run if TEST_DATABASE_URL looks like the managed
- *    Supabase/pooler prod host (belt-and-suspenders against a mis-set var).
+ *  - When it is set, the file throws before any client exists unless the URL
+ *    names this machine: host 127.0.0.1 or localhost, and no "host" parameter.
+ *    The rule is testSupport/localTestDatabase.cjs, shared by every test file
+ *    that writes to a real Postgres. It cannot see through a tunnel: a remote
+ *    database forwarded to a local port looks local.
  *  - Every row it writes is seeded and then deleted within the test; it also
  *    truncates its own tables before each test. It is meant for a THROWAWAY DB.
  *
@@ -32,15 +35,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 // prod-guard are built inside vi.hoisted (the pattern used by the entitlement
 // tests) — that way the mock factory below can reference the ready client.
 const h = vi.hoisted(() => {
-  const url = process.env.TEST_DATABASE_URL;
-  const looksLikeProd =
-    !!url && /supabase\.com|pooler\.|amazonaws\.com/i.test(url);
-  if (looksLikeProd) {
-    throw new Error(
-      'TEST_DATABASE_URL points at what looks like a managed/prod database. ' +
-        'This integration test only runs against a local throwaway Postgres. Aborting.'
-    );
-  }
+  const url = require('../testSupport/localTestDatabase.cjs').localTestDatabaseUrl('TEST_DATABASE_URL');
   // A dedicated client bound to the throwaway DB. The `|| ...unreachable...`
   // fallback guarantees that even when this module is evaluated while skipped,
   // the client can never lazily connect to the prod DATABASE_URL from env/schema.
@@ -50,7 +45,7 @@ const h = vi.hoisted(() => {
       db: { url: url || 'postgresql://unreachable:5432/skipped_no_test_db' },
     },
   });
-  return { db, run: !!url && !looksLikeProd };
+  return { db, run: !!url };
 });
 
 const db = h.db;

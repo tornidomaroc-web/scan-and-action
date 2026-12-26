@@ -132,6 +132,9 @@ answered `95744069`.
   rule the App Store database tests use (host `127.0.0.1` or `localhost`, no
   `host` parameter), in one helper that all three files share.
 
+  **DONE** by the PR that adds this line: the rule is
+  `apps/backend/src/testSupport/localTestDatabase.cjs`, used by all three files.
+
 **Decided by the owner, 2026-12-23, for PR 2:**
 - **Lapsed.** A lapsed App Store row may move to a second workspace when the same
   Apple subscription is bought there. Both must be true: the first workspace's
