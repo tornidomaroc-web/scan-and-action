@@ -17,12 +17,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // ============================================================================
 
 const h = vi.hoisted(() => {
-  const url = process.env.NOTIFICATIONS_TEST_DATABASE_URL;
+  const url = require('../../../testSupport/localTestDatabase.cjs').localTestDatabaseUrl('NOTIFICATIONS_TEST_DATABASE_URL');
   if (url) {
-    const { hostname, searchParams } = new URL(url);
-    if ((hostname !== '127.0.0.1' && hostname !== 'localhost') || searchParams.has('host')) {
-      throw new Error('NOTIFICATIONS_TEST_DATABASE_URL must point at this machine; these tests write.');
-    }
     process.env.DATABASE_URL = url;
     process.env.DIRECT_URL = url;
   }

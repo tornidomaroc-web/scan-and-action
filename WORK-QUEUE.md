@@ -125,6 +125,9 @@ answered `95744069`.
   (`SHOW server_version`), applies the migrations, and runs both files and
   `accountController.integration.test.ts`, each on a database of its own.
 
+  **DONE** by the PR that adds this line: the rule is
+  `apps/backend/src/testSupport/localTestDatabase.cjs`, used by all three files.
+
 **Decided by the owner, 2026-12-23, for PR 2:**
 - **Lapsed.** A lapsed App Store row may move to a second workspace when the same
   Apple subscription is bought there. Both must be true: the first workspace's

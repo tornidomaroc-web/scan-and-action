@@ -25,13 +25,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // ============================================================================
 
 const h = vi.hoisted(() => {
-  const url = process.env.BILLING_TEST_DATABASE_URL;
+  const url = require('../../../testSupport/localTestDatabase.cjs').localTestDatabaseUrl('BILLING_TEST_DATABASE_URL');
   if (url) {
-    const { hostname, searchParams } = new URL(url);
-    // Prisma lets a ?host= parameter override the host in front of it.
-    if ((hostname !== '127.0.0.1' && hostname !== 'localhost') || searchParams.has('host')) {
-      throw new Error('BILLING_TEST_DATABASE_URL must point at this machine; these tests write.');
-    }
     // Set before prismaClient is imported, and over anything a .env supplied.
     process.env.DATABASE_URL = url;
     process.env.DIRECT_URL = url;
