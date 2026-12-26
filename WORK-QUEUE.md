@@ -115,15 +115,22 @@ answered `95744069`.
   override, which would leave an App Store subscriber on PRO for good. To do:
   skip workspaces that hold an `APP_STORE` row, or delete the script; its one
   run is done. **CHECK 2027-01-15.**
-- **Postgres in CI: IN PROGRESS (2026-12-26), closed when this item ends in DONE.**
-  Until then the App Store database tests (`appleBilling.db.test.ts` and
+- **Postgres in CI: DONE (2026-12-26, #357).**
+  Before it, the App Store database tests (`appleBilling.db.test.ts` and
   `appleNotifications.db.test.ts`, both in
-  `apps/backend/src/services/billing/apple/`) run only locally; CI skips them
-  and stays green. To do: add a Postgres service to the
+  `apps/backend/src/services/billing/apple/`) ran only locally; CI skipped them
+  and stayed green. The task was to add a Postgres service to the
   backend job, keeping the job's name byte for byte. **DONE** by the PR that
   adds this line: the job starts Postgres 17, the major version production runs
   (`SHOW server_version`), applies the migrations, and runs both files and
   `accountController.integration.test.ts`, each on a database of its own.
+- **Account deletion test guard: allowlist localhost only.** Opened 2026-12-26,
+  in progress until this item ends in DONE.
+  `apps/backend/src/controllers/accountController.integration.test.ts` empties
+  every table of the database in `TEST_DATABASE_URL`, and its guard is a list of
+  forbidden hosts that a direct `db.<ref>.supabase.co` address passes. To do: the
+  rule the App Store database tests use (host `127.0.0.1` or `localhost`, no
+  `host` parameter), in one helper that all three files share.
 
 **Decided by the owner, 2026-12-23, for PR 2:**
 - **Lapsed.** A lapsed App Store row may move to a second workspace when the same
