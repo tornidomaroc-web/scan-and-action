@@ -82,7 +82,8 @@ rather than a package. Four code PRs, squash-merged in this order:
    `POST /api/billing/apple/transaction`. Off until `APPLE_IAP_ENABLED` is
    `true` on the backend: until then the route answers 503 and writes nothing.
    Anchor: `apps/backend/src/services/billing/apple/`.
-2. **Backend: App Store Server Notifications (#354): IN PROGRESS, open.**
+2. **Backend: App Store Server Notifications (#354): MERGED 2026-12-23**, squash
+   `95744069`. `GET /api/version` answers what is live.
    Renewals, expiry, refunds and revocations at `POST /api/webhook/apple`, on
    the same switch. Its record of a refund (`AppStoreRefund`) outlives the
    workspace.
@@ -100,8 +101,8 @@ is deployed and its notification addresses are entered in App Store Connect,
 and before the first sandbox purchase; not before.**
 **After launch, `APPLE_IAP_ENABLED` is not a pause switch:** turning it off
 stops renewals and refunds too.
-**CHECK 2027-01-06:** PR 2 is merged and `GET /api/version` serves it, or this
-line says why not.
+**CHECK 2027-01-06: met 2026-12-26.** PR 2 is merged, and `GET /api/version`
+answered `95744069`.
 
 **Open, found on the way:**
 - **A 401 "Invalid signature" on the Paddle webhook sends no Discord alert.**
@@ -114,8 +115,9 @@ line says why not.
   override, which would leave an App Store subscriber on PRO for good. To do:
   skip workspaces that hold an `APP_STORE` row, or delete the script; its one
   run is done. **CHECK 2027-01-15.**
-- **CI has no Postgres.** The App Store database tests (`appleBilling.db.test.ts`,
-  and `appleNotifications.db.test.ts` once PR 2 merges, both in
+- **Postgres in CI: IN PROGRESS (2026-12-26), closed when this item ends in DONE.**
+  Until then the App Store database tests (`appleBilling.db.test.ts` and
+  `appleNotifications.db.test.ts`, both in
   `apps/backend/src/services/billing/apple/`) run only locally; CI skips them
   and stays green. To do: add a Postgres service to the
   backend job, keeping the job's name byte for byte. **CHECK 2027-01-15.**
