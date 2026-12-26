@@ -91,9 +91,11 @@ stage list; it still reads Initialization / Build / Deploy / Post-deploy. The
 `Stopping Container` / `Starting Container` lines. Look there — there is no stage to
 click on.
 
-**CI does not apply migrations, and must not.** `.github/workflows/ci.yml` only
-typechecks, tests, and builds. It has no database credentials and must never be given
-any. Applying schema changes is the deploy path's job, not CI's.
+**CI does not apply migrations to any real database, and must not.**
+`.github/workflows/ci.yml` typechecks, tests, and builds. It applies the migrations only
+to a throwaway Postgres container that lives and dies with the job, so the database tests
+can run. It has no credentials for a real database and must never be given any. Applying
+schema changes there is the deploy path's job, not CI's.
 
 **Never run against production:**
 

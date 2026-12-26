@@ -11,20 +11,21 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
  * Postgres instance.
  *
  * SAFETY — this NEVER touches production:
- *  - It runs ONLY when TEST_DATABASE_URL is set. With it unset (CI, a normal
- *    local `npm test`) the whole suite is describe.skip'd, so CI stays green and
- *    no one can accidentally run it against the prod DATABASE_URL.
+ *  - It runs ONLY when TEST_DATABASE_URL is set. CI sets it to a throwaway
+ *    container (ci.yml, backend job). With it unset (a normal local `npm test`)
+ *    the whole suite is describe.skip'd, so no one can accidentally run it
+ *    against the prod DATABASE_URL.
  *  - It additionally refuses to run if TEST_DATABASE_URL looks like the managed
  *    Supabase/pooler prod host (belt-and-suspenders against a mis-set var).
  *  - Every row it writes is seeded and then deleted within the test; it also
  *    truncates its own tables before each test. It is meant for a THROWAWAY DB.
  *
  * To run it (against a throwaway Postgres — see the PR description for the exact
- * docker one-liner):
- *   TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/scanaction_test \
- *     npx prisma migrate deploy      # create the schema in the throwaway DB
- *   TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/scanaction_test \
- *     npx vitest run src/controllers/accountController.integration.test.ts
+ * docker one-liner). Prisma never reads TEST_DATABASE_URL, so `migrate deploy`
+ * needs DATABASE_URL and DIRECT_URL, or it migrates whatever .env points at:
+ *   export TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5433/scanaction_test
+ *   DATABASE_URL=$TEST_DATABASE_URL DIRECT_URL=$TEST_DATABASE_URL npx prisma migrate deploy
+ *   npx vitest run src/controllers/accountController.integration.test.ts
  */
 
 // vi.mock is hoisted above module-level consts, so the throwaway client and the

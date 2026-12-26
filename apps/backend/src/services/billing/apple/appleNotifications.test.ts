@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // ============================================================================
 // The mount on the real app, the switch, the verifier, and the pure rules. What
 // a notification does to stored rows is proven only against Postgres, in
-// appleNotifications.db.test.ts, which CI skips.
+// appleNotifications.db.test.ts, which CI runs on a throwaway Postgres.
 // ============================================================================
 
 const h = vi.hoisted(() => {

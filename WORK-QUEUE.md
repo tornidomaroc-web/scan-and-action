@@ -118,7 +118,10 @@ line says why not.
   and `appleNotifications.db.test.ts` once PR 2 merges, both in
   `apps/backend/src/services/billing/apple/`) run only locally; CI skips them
   and stays green. To do: add a Postgres service to the
-  backend job, keeping the job's name byte for byte. **CHECK 2027-01-15.**
+  backend job, keeping the job's name byte for byte. **DONE** by the PR that
+  adds this line: the job starts Postgres 17, the major version production runs
+  (`SHOW server_version`), applies the migrations, and runs both files and
+  `accountController.integration.test.ts`, each on a database of its own.
 
 **Decided by the owner, 2026-12-23, for PR 2:**
 - **Lapsed.** A lapsed App Store row may move to a second workspace when the same
