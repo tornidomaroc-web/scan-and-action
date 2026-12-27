@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // ============================================================================
-// The Legal panel in Settings (Apple 5.1.1(i): a privacy policy link "within
+// The Legal panel in Settings (App Review: a privacy policy link "within
 // the app in an easily accessible manner"), and the overview's empty states
-// in place of "Data coming soon" (Apple 2.1(a): no placeholder copy).
+// in place of "Data coming soon" (App Review: no placeholder copy).
 // Rendered in all three languages; the plan panel's money rules untouched.
 // ============================================================================
 
@@ -130,7 +130,7 @@ describe('the overview no longer says "coming soon"', () => {
     for (const m of (dash + chart).matchAll(/coming soon/gi)) {
       const line = (dash + chart).slice(0, m.index).split('\n').length;
       const src = (dash + chart).split('\n')[line - 1];
-      expect(src, `line ${line}: ${src}`).toMatch(/2\.1\(a\)/);
+      expect(src, `line ${line}: ${src}`).toMatch(/App Review/);
     }
   });
   it('the empty-state copy is not the words "coming soon" in any language', () => {

@@ -8,6 +8,7 @@ import UIKit
 class MainViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(DocumentScannerPlugin())
+        bridge?.registerPluginInstance(StoreKitPlugin())
         #if targetEnvironment(simulator)
         let asked = ProcessInfo.processInfo.environment["SA_LAUNCH_SMOKE"] == "1"
             || CommandLine.arguments.contains("--sa-launch-smoke")
@@ -56,6 +57,7 @@ class MainViewController: CAPBridgeViewController {
           href: location.href,
           native: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()),
           scanner: !!(window.Capacitor && window.Capacitor.PluginHeaders && window.Capacitor.PluginHeaders.some(function (h) { return h.name === 'DocumentScanner'; })),
+          purchases: !!(window.Capacitor && window.Capacitor.PluginHeaders && window.Capacitor.PluginHeaders.some(function (h) { return h.name === 'StoreKitPurchases'; })),
           root: !!document.getElementById('root'),
           confirm: (function () { var e = document.querySelector('[data-auth-confirm]'); return e ? e.getAttribute('data-auth-confirm') : null; })()
         })

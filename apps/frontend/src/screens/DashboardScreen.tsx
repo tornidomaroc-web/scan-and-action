@@ -367,7 +367,7 @@ export const DashboardScreen = () => {
           <SectionHeading as="h2">{s.documentsProcessed}</SectionHeading>
           <div>
             {/* Undefined series → AreaChart shows the empty-state copy: what the
-                chart will show and what starts it, never "coming soon" (2.1(a)). */}
+                chart will show and what starts it, never "coming soon" (App Review). */}
             <AreaChart series={chartSeries} placeholder={s.overviewChartEmpty} ariaLabel={s.documentsProcessed} rtl={isRtl} />
           </div>
         </div>

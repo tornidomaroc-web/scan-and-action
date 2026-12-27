@@ -83,7 +83,7 @@ name: iOS — TestFlight
 # profile is ever a secret here.
 #
 # BUILD NUMBER. CFBundleVersion = the run number of this workflow, monotonic;
-# CFBundleShortVersionString = MARKETING_VERSION in the Xcode project (1.1),
+# CFBundleShortVersionString = MARKETING_VERSION in the Xcode project (1.2),
 # changed only by a pull request. ExportOptions.plist lets Xcode bump a stale
 # build number at upload as the safety net.
 #
@@ -403,9 +403,11 @@ jobs:
           grep -q "UIKit.framework" "$RUNNER_TEMP/otool.txt" || { echo "otool -L named no UIKit: the reading is empty, not clean"; exit 1; }
           if grep -iqE "AppTrackingTransparency|FBSDK|Facebook" "$RUNNER_TEMP/otool.txt"; then echo "FAIL: the archive links a framework the app must not carry"; exit 1; fi
           # The private-name reading ios-audit.yml takes on a pull request
-          # (Apple 2.5.1). The app's own scanner class is the positive control.
+          # (App Review). The app's own two plugin classes are the positive control.
           strings -a "$bin" > "$RUNNER_TEMP/strings.txt"
-          grep -q 'DocumentScannerPlugin' "$RUNNER_TEMP/strings.txt" || { echo "the archive's strings name no DocumentScannerPlugin: the reading is empty, not clean"; exit 1; }
+          for plugin in DocumentScannerPlugin StoreKitPlugin; do
+            grep -q "$plugin" "$RUNNER_TEMP/strings.txt" || { echo "the archive's strings name no $plugin: the reading is empty, or the plugin is not in the archive"; exit 1; }
+          done
           if grep -qE '_InProcess|documentCameraController:canAddImages:' "$RUNNER_TEMP/strings.txt"; then echo "FAIL: the archive carries a private API name"; exit 1; fi
 
       - name: Export and upload to App Store Connect

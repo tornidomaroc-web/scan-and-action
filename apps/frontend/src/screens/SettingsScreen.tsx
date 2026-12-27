@@ -32,7 +32,7 @@ import { isIOSApp, isNativePlatform } from '../native/shell';
 // preferences, plan, deletion), each row an IconTile beside its label and its
 // control. The old "System information / Coming soon" panel is gone: it
 // promised API keys and webhooks, which is an admin panel's promise, not a
-// money app's, and Apple 2.1(a) forbids placeholder content (WORK-QUEUE, APPLE
+// money app's, and App Review forbids placeholder content (WORK-QUEUE, APPLE
 // TRACK). On native the plan card reflects entitlement only (INVARIANT).
 export const SettingsScreen = () => {
   const s = useStrings();
@@ -131,7 +131,7 @@ export const SettingsScreen = () => {
           </div>
         </Panel>
 
-        {/* Legal. Apple 5.1.1(i): "All apps must include a link to their privacy
+        {/* Legal. App Review: "All apps must include a link to their privacy
             policy ... within the app in an easily accessible manner." The two
             rows open the public pages the App Store and Play listings point at
             (/privacy, /terms), the same documents, one place. On native the
@@ -159,7 +159,7 @@ export const SettingsScreen = () => {
 
         {/* The plan. Not in the iOS app at all: the iOS app offers nothing to
             buy and serves every workspace the free tier, so it shows no plan,
-            no Pro and no billing heading (App Store 3.1.1; the backend holds
+            no Pro and no billing heading (App Review; the backend holds
             it to that too). Android and the web keep this panel unchanged. */}
         {!iosApp && (
         <Panel className="p-4">

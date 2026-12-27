@@ -10,8 +10,8 @@ import { join } from 'node:path';
 // Two things the native app showed that it should not (2026-10-09):
 //
 // 1. "Start free" in the header of the legal pages, one tap from Login and
-//    Settings. Apple 3.1.3(f) lets a free companion app unlock what was bought
-//    on the web "provided there is no purchasing inside the app, or calls to
+//    Settings. A free companion app may unlock what was bought
+//    on the web (on iOS App Review refused that: iosFreeTier.test.tsx) "provided there is no purchasing inside the app, or calls to
 //    action for purchase outside of the app". The button led to /login, not to
 //    a price, but it is marketing for a paid tier with no job inside the app.
 //

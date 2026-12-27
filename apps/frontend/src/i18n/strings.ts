@@ -146,7 +146,7 @@ export const strings = {
     freePlan: 'Free plan',
     // The native plan sheet (PaywallModal native branch): entitlement state only,
     // never a price, a promise of a future update or a way to pay (INVARIANT;
-    // Apple 2.1(a) forbids "coming soon"). firstRunPlaceholders.test.tsx.
+    // App Review forbids "coming soon"). firstRunPlaceholders.test.tsx.
     nativePlanTitle: 'Your workspace plan',
     nativePlanBody: 'If your workspace has Pro, its features are unlocked here automatically.',
     nativePlanDismiss: 'Got it',
@@ -182,7 +182,7 @@ export const strings = {
     // Native-only neutral status copy (no pricing, no links, no upsell — anti-steering).
     freePlanLimitReached: 'You’ve reached the free limit of 10 scans.',
     freePlanSingleDoc: 'Free plan supports one document at a time.',
-    // iOS app only (isIOSApp): no plan, no "free", nothing to buy (App Store 3.1.1).
+    // iOS app only (isIOSApp): no plan, no "free", nothing to buy (App Review).
     appScanLimitReached: 'You’ve used all 10 scans in this workspace.',
     manageAccountApp: 'Manage your account and preferences.',
     // iOS app only: the multi-file pick (UploadModal) and the delete sheet when the
@@ -199,7 +199,7 @@ export const strings = {
     uploadFailedGeneric: 'Upload failed. Please try again.',
     proAutoUnlock: 'If your workspace has Pro, features unlock here automatically.',
     dangerZone: 'Danger zone',
-    // ── Legal panel in Settings (Apple 5.1.1(i): the privacy policy reachable in the app) ──
+    // ── Legal panel in Settings (App Review: the privacy policy reachable in the app) ──
     legal: 'Legal',
     legalDesc: 'How Scan & Action handles your data, and the terms you use it under.',
     privacyPolicy: 'Privacy Policy',
@@ -506,7 +506,7 @@ export const strings = {
     // ── Dashboard redesign (PR-B) ──────────────────────────────────────
     reviewNow: 'Review now',
     documentsProcessed: 'Documents processed',
-    // The overview's two empty states. Apple 2.1(a) forbids placeholder copy;
+    // The overview's two empty states. App Review forbids placeholder copy;
     // "Data coming soon" described a new account's first screen as unfinished.
     overviewChartEmpty: 'No documents yet. Your first scan starts this chart.',
     overviewStatusEmpty: 'Nothing to break down yet. Scan a receipt and its status appears here.',

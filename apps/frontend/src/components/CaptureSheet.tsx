@@ -159,7 +159,7 @@ export const CaptureSheet = forwardRef<CaptureSheetHandle, CaptureSheetProps>(({
         if (isNativePlatform()) {
           // Native: pure status, NO upsell/paywall (anti-steering). Show a neutral
           // limit message instead of the raw error code or a "Go PRO" prompt.
-          // The iOS app names no plan at all, not even "free" (App Store 3.1.1).
+          // The iOS app names no plan at all, not even "free" (App Review).
           showToast(isIOSApp() ? s.appScanLimitReached : s.freePlanLimitReached, 'info');
         } else {
           // Web: legitimate sell surface — surface the error and open the paywall.

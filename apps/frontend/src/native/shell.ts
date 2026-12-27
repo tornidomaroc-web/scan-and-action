@@ -14,7 +14,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 export const isNativePlatform = (): boolean => Capacitor.isNativePlatform();
 
 // The iOS app specifically. The iOS app offers nothing to buy, so it shows no
-// plan, no Pro and no billing wording (App Store Review Guideline 3.1.1; the
+// plan, no Pro and no billing wording (App Review; the
 // backend holds it to the free tier too, entitlement/clientPlatform.ts).
 // Android keeps every isNativePlatform() branch exactly as before.
 export const isIOSApp = (): boolean => Capacitor.getPlatform() === 'ios';

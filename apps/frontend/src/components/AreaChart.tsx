@@ -8,7 +8,7 @@ export interface AreaPoint {
 interface AreaChartProps {
   /** Time-ordered points. When empty/undefined the chart renders the
       caller's empty-state copy instead (the overview passes what the chart
-      will show and what starts it; never "coming soon", Apple 2.1(a)). */
+      will show and what starts it; never "coming soon", App Review). */
   series?: AreaPoint[];
   /** Localized placeholder copy shown when there is no data. */
   placeholder: string;

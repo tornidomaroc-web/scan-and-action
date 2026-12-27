@@ -63,8 +63,8 @@
          user-initiated pick through the WebView file chooser (system Photo Picker
          for images, SAF for PDFs), which hands back a permissionless content:// URI
          grant — the app never reads the media library. Broad storage permissions
-         are therefore unused and were rejected under Google Play's Photo & Video
-         Permissions policy (see docs/PHOTO_VIDEO_PERMISSIONS_REJECTION_RECON_2026-07-23.md). -->
+         are therefore unused, and Google Play's Photo & Video Permissions policy
+         does not allow declaring them. -->
 
     <!-- Camera is optional: file/gallery/PDF upload works without it, so don't
          let Play Store filter out camera-less devices. -->

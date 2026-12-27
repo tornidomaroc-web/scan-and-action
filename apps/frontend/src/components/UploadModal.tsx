@@ -180,7 +180,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ isOpen, onClose, onSuc
           if (isLimit && (plan !== 'PRO' || isIOSApp())) {
             if (isNativePlatform()) {
               // Native: pure status, NO upsell/paywall (anti-steering).
-              // The iOS app names no plan at all, not even "free" (App Store 3.1.1).
+              // The iOS app names no plan at all, not even "free" (App Review).
               showToast(isIOSApp() ? s.appScanLimitReached : s.freePlanLimitReached, 'info');
             } else {
               // Web: legitimate sell surface — surface the error and open the paywall.

@@ -12,7 +12,7 @@ import { SupportPageApp } from '../src/screens/SupportPageApp';
 // ============================================================================
 // /support is the App Store Connect Support URL. Apple's field reference, read
 // 2026-09-29: it "must lead to actual contact information". It is metadata, so
-// it names no price, no plan and no way to pay (Apple 2.3.7, 3.1.1).
+// it names no price, no plan and no way to pay (App Review).
 // ============================================================================
 
 const CWD = process.cwd();

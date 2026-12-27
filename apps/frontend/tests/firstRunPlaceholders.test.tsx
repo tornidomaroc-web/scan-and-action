@@ -9,7 +9,7 @@ import { join } from 'node:path';
 // ============================================================================
 // Design step 5, the code half of "First run" (board, DESIGN TRACK).
 //
-// Apple 2.1(a): "placeholder text, empty websites, and other temporary
+// App Review: "placeholder text, empty websites, and other temporary
 // content should be scrubbed before submission." Three things are held here:
 //
 //   1. No catalog string, in any language, promises a feature later, and no
@@ -18,8 +18,8 @@ import { join } from 'node:path';
 //      and ProfileScreen's "More settings coming soon".
 //   2. ProfileScreen.tsx is gone, and nothing names it.
 //   3. The Login screen links the privacy policy and the terms in both modes
-//      and on native, in en, fr and ar, before any account exists (Apple
-//      5.1.1(i)); the Settings Legal panel (#271) stays the signed-in place.
+//      and on native, in en, fr and ar, before any account exists (App
+//      Review); the Settings Legal panel (#271) stays the signed-in place.
 // ============================================================================
 
 const h = vi.hoisted(() => ({ platform: 'ios' as 'web' | 'ios' | 'android' }));
@@ -70,7 +70,7 @@ function sourceFiles(dir: string): string[] {
     e.isDirectory() ? sourceFiles(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : [],
   );
 }
-// Comments may name the rule they keep ("never coming soon, 2.1(a)"); only
+// Comments may name the rule they keep ("never coming soon"); only
 // code and copy count.
 const stripComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
@@ -174,8 +174,8 @@ describe('3. the Login screen links the privacy policy, on native, in both modes
 });
 
 describe('the native plan sheet states the rule, and promises nothing', () => {
-  // Android only since 2026-11-07: the iOS app shows no plan sheet at all
-  // (App Store 3.1.1), asserted at the end of this block.
+  // Android only: the iOS app shows no plan sheet at all
+  // (App Review), asserted at the end of this block.
   for (const lang of LANGS) {
     it(`${lang}: its three catalog strings render, no price, no "later"`, () => {
       h.platform = 'android';

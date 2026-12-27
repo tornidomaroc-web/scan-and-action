@@ -44,7 +44,7 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({ isOpen, 
 
   // The "deleting does not cancel billing" warning. The web and Android show
   // it always, as before. The iOS app offers nothing to buy and names no
-  // billing (App Store 3.1.1), so there it shows only when the workspace
+  // billing (App Review), so there it shows only when the workspace
   // really has an ACTIVE billing source: that person can still be charged
   // after deleting, and must be told. Unknown (loading, failure) reads false.
   const iosApp = isIOSApp();

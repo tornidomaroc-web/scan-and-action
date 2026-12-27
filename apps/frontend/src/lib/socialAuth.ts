@@ -65,7 +65,7 @@ export const socialConfigFromEnv = (): SocialConfig => ({
  * size and the platform's own provider leads.
  *
  * A native Google button is shown only when its client ids are configured:
- * a button that cannot work is placeholder content (Apple 2.1(a)). The web
+ * a button that cannot work is placeholder content (App Review). The web
  * needs no id, since Supabase holds the client.
  */
 export function socialProvidersFor(platform: string, config: SocialConfig): SocialProvider[] {
