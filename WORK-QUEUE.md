@@ -139,6 +139,12 @@ answered `95744069`.
     are not affected.
 
   **CHECK 2027-01-15.**
+- **A transaction the backend refuses for good is never finished. Decide in PR 4.**
+  The rule is to finish only after the backend accepted. An expired, refunded or
+  replaced transaction gets a 422 that no retry changes, so the app posts it again
+  at every launch, and each post counts toward the limit of 60 in 15 minutes
+  (`appleTransactionLimiter`). To decide: whether the app also finishes on that
+  422. A 403, a 409 and a 503 stay unfinished either way. **CHECK 2027-01-15.**
 - **The Paid Apps Agreement must read Active before the first sandbox purchase.**
   Without it Apple returns an empty product list and no error (Apple, TN3186).
   Read in App Store Connect › Business › Agreements. This replaces the 2026-10-07
