@@ -130,7 +130,7 @@ describe('the overview no longer says "coming soon"', () => {
     for (const m of (dash + chart).matchAll(/coming soon/gi)) {
       const line = (dash + chart).slice(0, m.index).split('\n').length;
       const src = (dash + chart).split('\n')[line - 1];
-      expect(src, `line ${line}: ${src}`).toMatch(/2\.1\(a\)/);
+      expect(src, `line ${line}: ${src}`).toMatch(/App Review/);
     }
   });
   it('the empty-state copy is not the words "coming soon" in any language', () => {

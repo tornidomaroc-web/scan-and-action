@@ -15,6 +15,7 @@ tests.add_system_framework('StoreKitTest')
 tests.add_dependency(app)
 tests.build_configurations.each do |config|
   config.build_settings.merge!(
+    'PRODUCT_NAME' => '$(TARGET_NAME)',
     'GENERATE_INFOPLIST_FILE' => 'YES',
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.scanaction.app.storekitprobe',
     'SWIFT_VERSION' => '5.0',
