@@ -9,8 +9,9 @@ import { join } from 'node:path';
 // ============================================================================
 // THE iOS APP SHOWS NO PLAN, NO PRO, NOTHING TO BUY (App Review).
 // ============================================================================
-// App Review: the app may not give access to a plan bought elsewhere. The backend now serves the iOS app the free
-// tier (apps/backend/src/services/entitlement/clientPlatform.ts); this file
+// App Review does not let the iOS app give access to a plan bought elsewhere,
+// and that decides for iOS. The backend serves the iOS app the free tier
+// (apps/backend/src/services/entitlement/clientPlatform.ts); this file
 // holds the client half:
 //
 //   1. every API request from the iOS app carries X-Client-Platform: ios, and

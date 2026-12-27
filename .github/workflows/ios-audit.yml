@@ -981,6 +981,8 @@ jobs:
         run: |
           set -eu -o pipefail
           xcrun simctl bootstatus "$UDID" -b | tail -n 1
+          # The verdict is taken below, after the end of the log is printed.
+          ended=0
           xcodebuild test \
             -project ios/App/App.xcodeproj \
             -scheme StoreKitProbe \
@@ -992,8 +994,8 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="" \
             CODE_SIGN_ENTITLEMENTS="" \
-            2>&1 | tee "$RUNNER_TEMP/test.log" | { grep -E '^(error|\*\*|PROBE|Test Case)|: error:|StoreKitPlugin.*warning:|Executed [0-9]+ test' || true; }
+            2>&1 | tee "$RUNNER_TEMP/test.log" | { grep -E '^(error|\*\*|PROBE|Test Case)|: error:|StoreKitPlugin.*warning:|Executed [0-9]+ test' || true; } || ended=$?
           # A run that executed nothing also ends well: all five must have passed.
           passed=$(grep -cE "^Test Case .* passed" "$RUNNER_TEMP/test.log" || true)
-          test "$passed" -eq 5 || { echo "FAIL: $passed of 5 tests passed"; tail -n 60 "$RUNNER_TEMP/test.log"; exit 1; }
+          if [ "$ended" -ne 0 ] || [ "$passed" -ne 5 ]; then echo "FAIL: $passed of 5 tests passed, xcodebuild ended with $ended"; tail -n 60 "$RUNNER_TEMP/test.log"; exit 1; fi
           echo "PURCHASE CHECK PASSED: 5 of 5"

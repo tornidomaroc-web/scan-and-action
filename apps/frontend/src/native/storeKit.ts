@@ -2,7 +2,8 @@ import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { isIOSApp } from './shell';
 
 // In-App Purchase on iOS, over our own plugin (ios/App/App/StoreKitPlugin.swift).
-// On the web and Android every function here does nothing and says 'unavailable'.
+// On the web and Android nothing here reaches a store: buying and restoring say
+// 'unavailable', the product list is empty, and listening does nothing.
 //
 // NO SCREEN USES THIS YET (storeKit.test.ts holds that until the paywall).
 //
@@ -46,12 +47,19 @@ interface StoreKitPurchasesPlugin {
 
 const StoreKitPurchases = registerPlugin<StoreKitPurchasesPlugin>('StoreKitPurchases');
 
-/** Give the signed text to the backend. True only when the backend accepted it. */
+/**
+ * Give the signed text to the backend. True only when the backend accepted it.
+ * Pass the same function everywhere for one signed-in person, and a new one for
+ * the next: a submission under way is shared only within one function.
+ */
 export type AcceptTransaction = (signedTransaction: string) => Promise<boolean>;
 
 export type PurchaseOutcome =
   | { kind: 'accepted' }
-  /** Apple took the payment and the backend has not accepted it yet. It is handed over again later. */
+  /**
+   * Apple has a transaction and the backend did not accept it: refused, or not
+   * reached. `accept` knows which. It is handed over again at the next launch.
+   */
   | { kind: 'not_accepted' }
   /** Somebody else must approve it (Ask to Buy). It arrives through listenForTransactions. */
   | { kind: 'pending' }
@@ -72,12 +80,15 @@ const failure = (err: unknown): { kind: 'failed'; reason: string } => {
 };
 
 // The same transaction can arrive twice at once, from a purchase and as an
-// update. It is submitted once, and both callers get that answer.
-const submitting = new Map<string, Promise<boolean>>();
+// update. It is submitted once, and both callers get that answer. Kept per
+// `accept`, so the next person to sign in never gets the previous one's answer.
+const submitting = new WeakMap<AcceptTransaction, Map<string, Promise<boolean>>>();
 
 function submit(transaction: NativeTransaction, accept: AcceptTransaction): Promise<boolean> {
   const { transactionId, signedTransaction } = transaction;
-  const running = submitting.get(transactionId);
+  const mine = submitting.get(accept) ?? new Map<string, Promise<boolean>>();
+  submitting.set(accept, mine);
+  const running = mine.get(transactionId);
   if (running) return running;
 
   const run = (async () => {
@@ -89,8 +100,8 @@ function submit(transaction: NativeTransaction, accept: AcceptTransaction): Prom
     // Accepted already: a failure to finish only means it is handed over again.
     await StoreKitPurchases.finish({ transactionId }).catch(() => {});
     return true;
-  })().finally(() => submitting.delete(transactionId));
-  submitting.set(transactionId, run);
+  })().finally(() => mine.delete(transactionId));
+  mine.set(transactionId, run);
   return run;
 }
 

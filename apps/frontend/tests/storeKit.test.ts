@@ -5,7 +5,7 @@ import { join, relative, sep } from 'node:path';
 // ============================================================================
 // The In-App Purchase bridge (src/native/storeKit.ts over StoreKitPlugin.swift):
 //
-//   1. the product ids are the backend's, in all four places that write them;
+//   1. the product ids are the backend's, in all five places that write them;
 //   2. nothing in the app uses the bridge yet;
 //   3. a transaction is finished only after `accept` returned true;
 //   4. the web and Android never reach the native plugin.
@@ -75,11 +75,12 @@ describe('1. one pair of product ids', () => {
     expect(backend).toHaveLength(2);
     expect(new Set(backend).size).toBe(2);
   });
-  it('storeKit.ts, StoreKitPlugin.swift and the simulator test store carry the same two, monthly first', () => {
+  it('storeKit.ts, StoreKitPlugin.swift, the simulator test store and its test carry the same two, monthly first', () => {
     expect([PRO_MONTHLY_PRODUCT_ID, PRO_YEARLY_PRODUCT_ID]).toEqual(backend);
     expect(idsIn(read('src', 'native', 'storeKit.ts'))).toEqual(backend);
     expect(idsIn(read('ios', 'App', 'App', 'StoreKitPlugin.swift'))).toEqual(backend);
     expect(idsIn(read('..', '..', '.github', 'storekit-probe', 'Pro.storekit'))).toEqual(backend);
+    expect(idsIn(read('..', '..', '.github', 'storekit-probe', 'StoreKitPluginTests.swift'))).toEqual(backend);
   });
 });
 
@@ -154,6 +155,21 @@ describe('3. finished only after the backend accepted it', () => {
     await vi.waitFor(() => expect(accept).toHaveBeenCalledTimes(2));
     await stop();
     expect(h.listener).toBeNull();
+  });
+});
+
+describe('3b. one person never gets another one\'s answer', () => {
+  it('a submission still under way for the previous person is not reused', async () => {
+    let release!: () => void;
+    const first = vi.fn(() => new Promise<boolean>((r) => { release = () => r(true); }));
+    const second = vi.fn(async () => false);
+    h.restore = { status: 'restored', transactions: [tx('9')] };
+    const running = restorePurchases(first);
+    await vi.waitFor(() => expect(first).toHaveBeenCalled());
+    expect(await restorePurchases(second)).toEqual({ kind: 'restored', found: 1, accepted: 0 });
+    expect(second).toHaveBeenCalledTimes(1);
+    release();
+    expect(await running).toEqual({ kind: 'restored', found: 1, accepted: 1 });
   });
 });
 
