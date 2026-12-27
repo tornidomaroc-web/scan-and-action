@@ -128,7 +128,7 @@ export const Layout: React.FC = () => {
       <CaptureSheet ref={captureRef} plan={plan} />
 
       {/* Post-payment celebration (?checkout=success) */}
-      {/* Never in the iOS app, which offers nothing to buy (App Store 3.1.1).
+      {/* Never in the iOS app, which offers nothing to buy (App Review).
           No universal link reaches ?checkout=success there today. */}
       {showProWelcome && !isIOSApp() && <ProWelcome onClose={() => setShowProWelcome(false)} />}
 

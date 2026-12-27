@@ -290,7 +290,7 @@ export const AuthScreen: React.FC = () => {
           Apple and Google sign-in create an account from the sign-in mode
           too, so "by continuing" is true under every button above it, and
           the reviewer reaches the privacy policy from the first screen,
-          before any account exists (Apple 5.1.1(i)). Both pages are public
+          before any account exists (App Review). Both pages are public
           routes whose copy carries no purchase link (#269, #271), and their
           header's home link returns a native user to /login. */}
       <p className="mt-4 text-start text-xs leading-relaxed text-ink-muted" data-auth-legal>

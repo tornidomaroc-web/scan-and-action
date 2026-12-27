@@ -60,6 +60,10 @@ on:
       - '.github/origin-probe/**'
       - 'apps/frontend/src/services/apiConfig.ts'
       - 'apps/frontend/src/native/shell.ts'
+      # The purchase job: its probe, the wrapper it drives, the product ids.
+      - '.github/storekit-probe/**'
+      - 'apps/frontend/src/native/storeKit.ts'
+      - 'apps/backend/src/services/billing/apple/products.ts'
   workflow_dispatch:
 
 permissions:
@@ -272,12 +276,12 @@ jobs:
           fi
           echo "launch-smoke.json: $(cat "$marker")"
           xcrun simctl spawn "$udid" log show --last 8m --predicate 'process == "App"' 2>/dev/null | grep -iE 'Unknown class|WebContent|did fail|error' | tail -n 12 || true
-          for want in '"controller":"MainViewController"' '"ready":"complete"' '"href":"capacitor://localhost' '"native":true' '"scanner":true' '"root":true'; do
+          for want in '"controller":"MainViewController"' '"ready":"complete"' '"href":"capacitor://localhost' '"native":true' '"scanner":true' '"purchases":true' '"root":true'; do
             grep -qF "$want" "$marker" || { echo "FAIL: the launch marker lacks $want"; exit 1; }
           done
           xcrun simctl terminate "$udid" com.scanaction.app || true
           xcrun simctl shutdown "$udid" || true
-          echo "LAUNCH SMOKE PASSED: MainViewController loaded, the web view finished loading the bundled page, DocumentScanner is registered"
+          echo "LAUNCH SMOKE PASSED: MainViewController loaded, the web view finished loading the bundled page, DocumentScanner and StoreKitPurchases are registered"
 
       - name: Keep the launch screenshot
         if: always()
@@ -288,7 +292,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Apple 2.5.1: public APIs only. The third-party plugin over VisionKit's
+      # App Review: public APIs only. The third-party plugin over VisionKit's
       # document camera looks up a private class by name and exchanges one of
       # its methods (read 2026-09-30); both names are string literals, so they
       # sit in the binary's strings. The reading is proven on a planted file
@@ -312,12 +316,14 @@ jobs:
 
           strings -a "$bin" > "$RUNNER_TEMP/strings.txt"
           echo "strings read from the binary: $(wc -l < "$RUNNER_TEMP/strings.txt" | tr -d ' ')"
-          grep -q 'DocumentScannerPlugin' "$RUNNER_TEMP/strings.txt" || { echo "the binary's strings name no DocumentScannerPlugin: the reading is empty, not clean"; exit 1; }
+          for plugin in DocumentScannerPlugin StoreKitPlugin; do
+            grep -q "$plugin" "$RUNNER_TEMP/strings.txt" || { echo "the binary's strings name no $plugin: the reading is empty, or the plugin is not in the binary"; exit 1; }
+          done
           grep -c 'VNDocumentCameraViewController' "$RUNNER_TEMP/strings.txt" || true
           if private_names "$bin" > "$RUNNER_TEMP/private.txt"; then
             echo "FAIL: the binary carries a private API name:"; cat "$RUNNER_TEMP/private.txt"; exit 1
           fi
-          echo "PRIVATE API SCAN PASSED: the scanner is in the binary, and no private name is"
+          echo "PRIVATE API SCAN PASSED: both of our plugins are in the binary, and no private name is"
 
   # The tamper proof, where no key can exist: ios/ci/assemble-mutations.sh
   # assembles an untouched artifact and then refuses eleven tampered copies
@@ -900,3 +906,91 @@ jobs:
           path: ${{ runner.temp }}/origin
           if-no-files-found: ignore
           retention-days: 7
+
+  # THE PURCHASE CHECK (2026-12-27). Loads, buys, restores and receives an
+  # update through this commit's own code: src/native/storeKit.ts in the app's
+  # page, StoreKitPlugin.swift behind it, StoreKit behind that.
+  #
+  # HOW. Apple's StoreKitTest framework gives a test bundle a local store read
+  # from .github/storekit-probe/Pro.storekit: no Apple account, no App Store
+  # Connect, no money. It works only from a test that runs inside the app, so
+  # add_test_target.rb adds one to this runner's copy of the Xcode project. The
+  # committed project, the one that is signed, has no test target.
+  #
+  # WHAT IT CANNOT SHOW. Xcode signs these transactions, not Apple, so the
+  # backend refuses them by design, and nothing here says what App Store Connect
+  # holds. That needs a sandbox purchase.
+  storekit:
+    name: iOS — load, buy, restore and an update, in Apple's local test store (no signing, no secrets)
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Boot the simulator now
+        run: |
+          set -eu
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[(r,x["udid"],x["name"]) for r,v in d.items() if "iOS" in r for x in v if x["name"].startswith("iPhone")]; c.sort(); print(c[-1][1])')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          echo "booting $(xcrun simctl list devices | grep "$udid")"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+
+      - run: npm ci
+
+      # No screen imports the wrapper yet, so the bundle does not carry it. This
+      # build's page loads it as window.SAStoreKit, compiled from the same file.
+      - name: Build the web bundle, add the wrapper to this build's page, sync iOS
+        env:
+          VITE_SUPABASE_URL: https://supabase.invalid
+          VITE_SUPABASE_ANON_KEY: sb_publishable_ci_never_sent
+          VITE_API_URL: https://backend.invalid/api
+        run: |
+          set -eu
+          npm run build
+          if grep -rqF 'com.scanaction.app.pro' dist/assets; then echo "FAIL: the app's own bundle already carries a product id"; exit 1; fi
+          npx esbuild src/native/storeKit.ts --bundle --format=iife --global-name=SAStoreKit --outfile=dist/storekit-probe.js
+          grep -qF 'com.scanaction.app.pro' dist/storekit-probe.js || { echo "control failed: the search does not find a product id in the wrapper"; exit 1; }
+          python3 - dist/index.html <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          assert s.count('</body>') == 1
+          open(p, 'w', encoding='utf-8').write(s.replace('</body>', '<script src="/storekit-probe.js"></script></body>', 1))
+          PY
+          npx cap sync ios
+
+      - name: Add the test target to this runner's project
+        run: |
+          set -eu
+          gem list -i '^xcodeproj$' >/dev/null || gem install xcodeproj -v 1.27.0 --no-document
+          ruby ../../.github/storekit-probe/add_test_target.rb ios/App/App.xcodeproj ../../.github/storekit-probe
+
+      - name: Load, buy, restore, and an update arriving
+        run: |
+          set -eu -o pipefail
+          xcrun simctl bootstatus "$UDID" -b | tail -n 1
+          xcodebuild test \
+            -project ios/App/App.xcodeproj \
+            -scheme StoreKitProbe \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            2>&1 | tee "$RUNNER_TEMP/test.log" | { grep -E '^(error|\*\*|PROBE|Test Case)|: error:|StoreKitPlugin.*warning:|Executed [0-9]+ test' || true; }
+          # A run that executed nothing also ends well: all five must have passed.
+          passed=$(grep -cE "^Test Case .* passed" "$RUNNER_TEMP/test.log" || true)
+          test "$passed" -eq 5 || { echo "FAIL: $passed of 5 tests passed"; tail -n 60 "$RUNNER_TEMP/test.log"; exit 1; }
+          echo "PURCHASE CHECK PASSED: 5 of 5"

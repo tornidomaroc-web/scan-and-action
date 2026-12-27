@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // ============================================================================
-// The Legal panel in Settings (Apple 5.1.1(i): a privacy policy link "within
+// The Legal panel in Settings (App Review: a privacy policy link "within
 // the app in an easily accessible manner"), and the overview's empty states
-// in place of "Data coming soon" (Apple 2.1(a): no placeholder copy).
+// in place of "Data coming soon" (App Review: no placeholder copy).
 // Rendered in all three languages; the plan panel's money rules untouched.
 // ============================================================================
 

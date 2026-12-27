@@ -128,8 +128,8 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ isOpen, onClose }) =
   if (!isOpen) return null;
 
   // The iOS app shows no plan sheet at all, not even the neutral one below:
-  // its body names Pro, and the iOS app offers nothing to buy (App Store
-  // 3.1.1). No iOS caller opens this sheet; this is the second line.
+  // its body names Pro, and the iOS app offers nothing to buy (App
+  // Review). No iOS caller opens this sheet; this is the second line.
   if (isIOSApp()) return null;
 
   // Google Play forbids non-Play payment UI for digital goods. Inside the native
@@ -138,7 +138,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({ isOpen, onClose }) =
   // limit shows a neutral toast instead), so this is the second line of
   // defence: a sheet stating the entitlement rule only, with NO link or
   // reference to paying on the web (anti-steering) and no promise of a future
-  // update (Apple 2.1(a)). This branch is dead on web (isNativePlatform() is
+  // update (App Review). This branch is dead on web (isNativePlatform() is
   // false there), so the web checkout flow below is unchanged.
   if (isNativePlatform()) {
     return createPortal(

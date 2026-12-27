@@ -94,7 +94,7 @@ describe('Dashboard restyle — populated', () => {
   it('renders chart + by-status as placeholders — NO fabricated numbers', async () => {
     mount();
     await vi.waitFor(() => expect(text()).toContain(strings.en.documentsProcessed));
-    // The two empty-state copies are present (never "coming soon", Apple 2.1(a))…
+    // The two empty-state copies are present (never "coming soon", App Review)…
     expect(text()).toContain(strings.en.overviewChartEmpty);
     expect(text()).toContain(strings.en.overviewStatusEmpty);
     // …and none of the design's mock/fabricated figures leaked into the build.

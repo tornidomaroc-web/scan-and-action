@@ -56,7 +56,7 @@ export const LandingHeader: React.FC<LandingHeaderProps> = ({ showAnchors = true
           </Link>
           {/* Not in the native app: "Start free" is marketing for a paid tier,
               and inside the app it has no job (the reader is already in it).
-              Apple 3.1.3(f) allows the web-bought Pro only with no purchasing
+              App Review allows the web-bought Pro only with no purchasing
               and no call to action for purchase in the app; this header shows
               on the legal pages, one tap from Login and Settings. */}
           {!isNativePlatform() && (

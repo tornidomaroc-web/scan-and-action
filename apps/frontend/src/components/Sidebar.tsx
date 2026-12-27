@@ -146,7 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewScan, onRefreshPlan, plan
               <p dir="auto" className="text-sm font-semibold text-ink" style={{ margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {userName}
               </p>
-              {/* No plan line in the iOS app (App Store 3.1.1). The rail is
+              {/* No plan line in the iOS app (App Review). The rail is
                   md and up, which the iPhone-only app never reaches today;
                   this holds if that changes. */}
               {!isIOSApp() && (

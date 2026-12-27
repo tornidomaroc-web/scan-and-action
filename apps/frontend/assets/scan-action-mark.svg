@@ -12,8 +12,8 @@
   splashes, the iOS 1024, the four web icons and the Play listing 512.
   BrandMark.tsx transcribes it for the app and the favicon, and
   tests/brandMark.test.tsx reads it back and compares. Do not restyle one
-  surface: the Play rejection of 2026-07-17 was the launcher icon differing
-  from the store listing, so drift IS the defect.
+  surface: Google Play compares the launcher icon with the store listing, so
+  drift IS the defect.
 
   STRUCTURE - the two top-level groups are independently renderable:
     #background  the plate: a navy -> teal gradient, plus a faint white lift

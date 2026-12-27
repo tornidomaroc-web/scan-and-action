@@ -7,10 +7,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // ============================================================================
-// THE iOS APP SHOWS NO PLAN, NO PRO, NOTHING TO BUY (App Store 3.1.1).
+// THE iOS APP SHOWS NO PLAN, NO PRO, NOTHING TO BUY (App Review).
 // ============================================================================
-// App Review rejected 1.0 (35) on 2026-11-07 under 3.1.1: the app gave access
-// to a plan bought elsewhere. The backend now serves the iOS app the free
+// App Review: the app may not give access to a plan bought elsewhere. The backend now serves the iOS app the free
 // tier (apps/backend/src/services/entitlement/clientPlatform.ts); this file
 // holds the client half:
 //

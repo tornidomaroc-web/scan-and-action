@@ -103,7 +103,7 @@ MASTER_INK_W = 292.0             # measured solid ink (alpha >= 128) of concept 
 # icon. The monochrome layer is the mark's silhouette with the shadow removed:
 # Android tints it from the wallpaper and reads only its alpha, and a shadow
 # there would print as a grey halo. The Play icon is generated here so it can
-# never drift from the launcher (the 2026-07-17 rejection); it is NOT uploaded
+# never drift from the launcher (Google Play compares the two); it is NOT uploaded
 # by anything in this repository.
 MONO_ONLY = re.sub(r'\s*filter="url\(#markShadow\)"', "", MARK_ONLY)
 PLAY_ICON = (os.path.join(HERE, "store", "play-store-icon-512.png"), 512)

@@ -24,8 +24,8 @@ import { usePageHead } from '../lib/pageHead';
  * domain, the control.
  *
  * Every answer below describes what the app does today, and nothing here names
- * a price, a plan or a way to pay: this URL is App Store metadata, and Apple
- * 3.1.1 and 2.3.7 apply to it. No dash in the copy (supportPage.test.tsx).
+ * a price, a plan or a way to pay: this URL is App Store metadata, and
+ * App Review reads it. No dash in the copy (supportPage.test.tsx).
  *
  * Mirrors the four legal screens (plain English, the page's own dark:
  * variants, not pinned); legalPagesHeader.test.tsx covers it with them.

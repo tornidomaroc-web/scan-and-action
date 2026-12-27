@@ -76,8 +76,8 @@ describe('entitlements and project settings', () => {
     expect(pbx).not.toContain('Apple Distribution');
     expect(pbx).not.toMatch(/"CODE_SIGN_IDENTITY\[sdk=iphoneos\*\]"/);
   });
-  it('marketing version 1.1, fixed in the project; build number left to the pipeline', () => {
-    expect(pbx.match(/MARKETING_VERSION = 1\.1;/g)).toHaveLength(2);
+  it('marketing version 1.2, fixed in the project; build number left to the pipeline', () => {
+    expect(pbx.match(/MARKETING_VERSION = 1\.2;/g)).toHaveLength(2);
     expect(pbx.match(/MARKETING_VERSION = /g)).toHaveLength(2);
     expect(pbx.match(/CURRENT_PROJECT_VERSION = 1;/g)).toHaveLength(2);
   });
@@ -162,10 +162,10 @@ describe('the TestFlight workflow never opens the key to a pull request', () => 
 });
 
 // ----------------------------------------------------------------------------
-// Purpose strings and the privacy manifest (2026-09-28). Build 4 was rejected
-// in processing with ITMS-90683 (missing NSPhotoLibraryUsageDescription): Apple
-// scans the linked code, not what the app calls, so every key a linked plugin
-// can reach must be present. The keys are DERIVED here from the native sources
+// Purpose strings and the privacy manifest. Without
+// NSPhotoLibraryUsageDescription Apple's processing stops a build with
+// ITMS-90683: Apple scans the linked code, not what the app calls, so every
+// key a linked plugin can reach must be present. The keys are DERIVED here from the native sources
 // of the plugins Package.swift links, so a plugin added or upgraded later that
 // reaches a new API fails this test before Apple does.
 // ----------------------------------------------------------------------------
@@ -733,13 +733,17 @@ describe('the binary audit runs on a pull request without secrets, and on the ar
       '.github/origin-probe/**',
       'apps/frontend/src/services/apiConfig.ts',
       'apps/frontend/src/native/shell.ts',
+      '.github/storekit-probe/**',
+      'apps/frontend/src/native/storeKit.ts',
+      'apps/backend/src/services/billing/apple/products.ts',
     ]);
     expect(wf.on.workflow_dispatch).toBeDefined();
     expect(text).not.toContain('pull_request_target');
     expect(wf.permissions).toEqual({ contents: 'read' });
   });
-  it('a macOS audit job, a Linux mutation job, a macOS launch screen job, a macOS universal link job and a macOS origin job, no environment, no secret reference, no signing', () => {
-    expect(Object.keys(wf.jobs)).toEqual(['audit', 'assemble-mutations', 'launch-geometry', 'universal-link', 'origin']);
+  it('a macOS audit job, a Linux mutation job, a macOS launch screen job, a macOS universal link job, a macOS origin job and a macOS purchase job, no environment, no secret reference, no signing', () => {
+    expect(Object.keys(wf.jobs)).toEqual(['audit', 'assemble-mutations', 'launch-geometry', 'universal-link', 'origin', 'storekit']);
+    expect(wf.jobs.storekit['runs-on']).toBe('macos-26');
     expect(wf.jobs['launch-geometry']['runs-on']).toBe('macos-26');
     expect(wf.jobs['universal-link']['runs-on']).toBe('macos-26');
     expect(wf.jobs.origin['runs-on']).toBe('macos-26');
@@ -854,8 +858,8 @@ describe("the app target's own Swift is audited like a plugin's", () => {
   const pbx = F('ios/App/App.xcodeproj/project.pbxproj');
   const names = appTargetFiles().map((f) => f.split(sep).pop()!).sort();
 
-  it('reads the four Swift files of the app target (positive control)', () => {
-    expect(names).toEqual(['AppDelegate.swift', 'DocumentScannerPlugin.swift', 'MainViewController.swift', 'SceneDelegate.swift']);
+  it('reads the five Swift files of the app target (positive control)', () => {
+    expect(names).toEqual(['AppDelegate.swift', 'DocumentScannerPlugin.swift', 'MainViewController.swift', 'SceneDelegate.swift', 'StoreKitPlugin.swift']);
     expect(appTargetSources()).toMatch(/VNDocumentCameraViewController/);
   });
   it('every Swift file on disk is compiled by the App target, and the project names no Swift file that is not on disk', () => {
@@ -870,7 +874,7 @@ describe("the app target's own Swift is audited like a plugin's", () => {
     expect(ids.length).toBeGreaterThan(20);
     expect(new Set(ids).size).toBe(ids.length);
   });
-  it('the scene delegate makes MainViewController the root controller (the storyboard names it too), and it registers the scanner plugin', () => {
+  it('the scene delegate makes MainViewController the root controller (the storyboard names it too), and it registers the scanner and purchase plugins', () => {
     // SceneDelegate installs the root controller in code over the storyboard scene;
     // the storyboard class alone changed nothing at runtime (launch smoke run
     // 36772794873, 2026-09-30: no marker, no plugin).
@@ -882,13 +886,20 @@ describe("the app target's own Swift is audited like a plugin's", () => {
     expect(sb).not.toContain('customClass="CAPBridgeViewController"');
     const vc = F('ios/App/App/MainViewController.swift');
     expect(vc).toMatch(/class MainViewController: CAPBridgeViewController/);
-    expect(vc).toMatch(/override open func capacitorDidLoad\(\) \{\s*bridge\?\.registerPluginInstance\(DocumentScannerPlugin\(\)\)/);
+    expect(vc).toMatch(/override open func capacitorDidLoad\(\) \{\s*bridge\?\.registerPluginInstance\(DocumentScannerPlugin\(\)\)\s*bridge\?\.registerPluginInstance\(StoreKitPlugin\(\)\)/);
     // the name JavaScript asks for is the name Swift registers
     const plugin = F('ios/App/App/DocumentScannerPlugin.swift');
     expect(plugin).toMatch(/public let jsName = "DocumentScanner"/);
     expect(F('src/native/documentScanner.ts')).toMatch(/registerPlugin<DocumentScannerPlugin>\('DocumentScanner'\)/);
     for (const method of ['isSupported', 'scan', 'discard']) {
       expect(plugin).toContain(`CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`);
+    }
+    const store = F('ios/App/App/StoreKitPlugin.swift');
+    expect(store).toMatch(/public let jsName = "StoreKitPurchases"/);
+    expect(F('src/native/storeKit.ts')).toMatch(/registerPlugin<StoreKitPurchasesPlugin>\('StoreKitPurchases'\)/);
+    for (const method of ['getProducts', 'purchase', 'restore', 'startTransactionUpdates', 'finish']) {
+      expect(store).toContain(`CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`);
+      expect(store).toContain(`@objc func ${method}(_ call: CAPPluginCall)`);
     }
   });
   it('from the app target ALONE the camera string is required, whatever the plugins link', () => {
@@ -911,13 +922,18 @@ describe("the app target's own Swift is audited like a plugin's", () => {
     expect(src).toMatch(/FileManager\.default\.temporaryDirectory/);
     expect(src).not.toMatch(/documentDirectory|cachesDirectory/);
   });
+  it('the purchase bridge sends nothing, stores nothing and logs nothing: the signed text goes to JavaScript only', () => {
+    const src = F('ios/App/App/StoreKitPlugin.swift').split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+    expect(src).not.toMatch(/URLSession|URLRequest|https?:\/\/|UserDefaults|FileManager|Keychain|NSLog|CAPLog|os_log|Logger|print\(/);
+    expect(src).toContain('.appAccountToken(token)');
+  });
 });
 
 // ----------------------------------------------------------------------------
 // Private API (2026-09-30). The maintained third-party plugin over the same
 // VisionKit controller caps the page count by reaching into private classes:
 // it looks a private class up by name, exchanges a private method, and reads
-// private ivars off gesture recognizers. Apple 2.5.1: "Apps may only use
+// private ivars off gesture recognizers. App Review: "Apps may only use
 // public APIs." Nothing in this pipeline would have noticed. Two readings now:
 // the sources (here) and the strings of the linked binary (the workflows).
 // ----------------------------------------------------------------------------
@@ -982,11 +998,11 @@ describe('no linked source reaches for a private API', () => {
     expect(run).toMatch(/if private_names "\$bin"[^\n]*; then\s*\n[^\n]*exit 1/);
     for (const name of ['VNDocumentCameraViewController_InProcess', 'documentCameraController:canAddImages:', '_InProcess']) expect(run).toContain(name);
     // and the scanner is really in the binary it read (positive control)
-    expect(run).toMatch(/grep -q 'DocumentScannerPlugin' [^\n]* \|\| \{[^}]*exit 1; \}/);
+    expect(run).toMatch(/for plugin in DocumentScannerPlugin StoreKitPlugin; do\n\s*grep -q "\$plugin" [^\n]* \|\| \{[^}]*exit 1; \}/);
   });
   it('the archive in ios-testflight.yml takes the same reading before the export', () => {
     const archive = stepOf('.github/workflows/ios-testflight.yml', 'testflight', 'Archive (automatic signing with the API key)');
-    expect(archive?.run).toMatch(/grep -q 'DocumentScannerPlugin' "\$RUNNER_TEMP\/strings\.txt" \|\| \{[^}]*exit 1; \}/);
+    expect(archive?.run).toMatch(/for plugin in DocumentScannerPlugin StoreKitPlugin; do\n\s*grep -q "\$plugin" "\$RUNNER_TEMP\/strings\.txt" \|\| \{[^}]*exit 1; \}/);
     expect(archive?.run).toMatch(/if grep -qE '_InProcess\|documentCameraController:canAddImages:' "\$RUNNER_TEMP\/strings\.txt"; then [^\n]*exit 1; fi/);
   });
 });
@@ -1011,10 +1027,10 @@ describe('the pull-request audit launches the app and reads what loaded', () => 
     const run = smoke!.run!;
     for (const cmd of ['xcrun simctl boot "$udid"', 'xcrun simctl install "$udid" "$app"', 'SIMCTL_CHILD_SA_LAUNCH_SMOKE=1 xcrun simctl launch "$udid" com.scanaction.app']) expect(run).toContain(cmd);
   });
-  it('a missing marker fails, and so does a marker lacking any of the six facts', () => {
+  it('a missing marker fails, and so does a marker lacking any of the seven facts', () => {
     const run = smoke!.run!;
     expect(run).toMatch(/if \[ ! -f "\$marker" \]; then\s*\n[\s\S]*?exit 1\s*\n\s*fi/);
-    for (const fact of ['"controller":"MainViewController"', '"ready":"complete"', '"href":"capacitor://localhost', '"native":true', '"scanner":true', '"root":true']) {
+    for (const fact of ['"controller":"MainViewController"', '"ready":"complete"', '"href":"capacitor://localhost', '"native":true', '"scanner":true', '"purchases":true', '"root":true']) {
       expect(run).toContain(`'${fact}'`);
     }
     expect(run).toMatch(/grep -qF "\$want" "\$marker" \|\| \{[^}]*exit 1; \}/);
