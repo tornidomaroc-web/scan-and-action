@@ -87,12 +87,14 @@ rather than a package. Four code PRs, squash-merged in this order:
    Renewals, expiry, refunds and revocations at `POST /api/webhook/apple`, on
    the same switch. Its record of a refund (`AppStoreRefund`) outlives the
    workspace.
-3. **iOS: the StoreKit bridge**, used by no screen yet, and version 1.2. It also
+3. **iOS: the StoreKit bridge: IN PROGRESS (2026-12-27)**, used by no screen yet,
+   and version 1.2. It also
    rewords the header comment of `apps/frontend/tests/iosFreeTier.test.tsx`:
    any merge that touches `apps/frontend/**` starts an iOS build, so that edit
    waits for a PR that spends one anyway.
 4. **iOS: the paywall**, the legal texts, and the free-tier clamp lifted for
-   builds that can sell Pro. The privacy text says that Apple transaction ids
+   builds that can sell Pro. It also handles `PurchaseIntent` (see "Purchases
+   made outside the app" below). The privacy text says that Apple transaction ids
    and dates of refunded purchases are kept after account deletion.
 
 PRs 1 and 2 touch no `apps/frontend/**` file and start no `ios-testflight.yml`
@@ -101,10 +103,60 @@ is deployed and its notification addresses are entered in App Store Connect,
 and before the first sandbox purchase; not before.**
 **After launch, `APPLE_IAP_ENABLED` is not a pause switch:** turning it off
 stops renewals and refunds too.
+
+**Set by the owner, 2026-12-27.** Each line names where the current value is read.
+- **The switch is ON in production.** Instrument: `POST /api/webhook/apple` with
+  the body `{}`. It answers 400 `SIGNED_PAYLOAD_REQUIRED` when on and 503
+  `APPLE_IAP_DISABLED` when off, and stores nothing either way.
+- **The subscription group "Scan & Action Pro" holds both products,** monthly and
+  yearly, at one level, at the prices of the public landing page. No offers, 174
+  countries, Family Sharing off, billing grace period off. Read in App Store
+  Connect › the app › Subscriptions.
+- **Streamlined Purchasing is ON.** Apple refused to turn it off until a build
+  with StoreKit is approved. Same page.
 **CHECK 2027-01-06: met 2026-12-26.** PR 2 is merged, and `GET /api/version`
 answered `95744069`.
 
 **Open, found on the way:**
+- **Purchases made outside the app name no workspace. Decide in PR 4.** With
+  Streamlined Purchasing on, a customer can buy on the App Store without opening
+  the app. That transaction carries no `appAccountToken`, so the backend refuses
+  it (`no_account_token` in `bindTransaction.ts`) and the buyer has paid for
+  nothing.
+  - To decide: whether a transaction with no token, whose
+    `originalTransactionId` no workspace holds, binds to the first workspace that
+    posts it. The risk is a shared Apple ID: the first person to open the app
+    gets the subscription.
+  - If it binds, Apple's "Set App Account Token" call (App Store Server API) can
+    write the workspace onto the subscription, so that later renewals name it.
+    It needs an App Store Server API key on the backend.
+  - **Turn Streamlined Purchasing off after 1.2 is approved.** Apple: "your
+    latest approved binary must include the necessary StoreKit APIs", with a link
+    to `PurchaseIntent` (App Store Connect Help, "Manage streamlined purchasing",
+    read 2026-12-27). PR 3 does not contain it, so PR 4 must, or the setting
+    stays locked after the approval.
+  - Off does not close the case: the same page says offer codes and promo codes
+    are not affected.
+
+  **CHECK 2027-01-15.**
+- **The Paid Apps Agreement must read Active before the first sandbox purchase.**
+  Without it Apple returns an empty product list and no error (Apple, TN3186).
+  Read in App Store Connect › Business › Agreements. This replaces the 2026-10-07
+  ruling "no Paid Apps Agreement is needed", which was for version 1.
+  **CHECK 2027-01-15.**
+- **Guard the documented `prisma migrate deploy` step.** The header comments of
+  `accountController.integration.test.ts` and `appleBilling.db.test.ts` give the
+  command by hand, and it migrates whatever address it is handed. To do: one
+  script that asks `localTestDatabaseUrl` in
+  `apps/backend/src/testSupport/localTestDatabase.cjs` first, and the comments
+  name the script. **CHECK 2027-01-15.**
+- **Redact the real Supabase project ref from this file.** To do: write `<ref>`
+  in both places (`grep -nE '[a-z]{20}\.supabase\.co' WORK-QUEUE.md`). It stays
+  in the git history and in the public web bundle, so this is tidiness and not a
+  secret being closed. **CHECK 2027-01-15.**
+- **An `APP_STORE` row may be a sandbox purchase.** Since the switch went on, a
+  TestFlight purchase stores a real row. Read `Subscription.environment` before
+  counting customers or income: only `PRODUCTION` rows are paid.
 - **A 401 "Invalid signature" on the Paddle webhook sends no Discord alert.**
   It leaves one `console.warn` (`Invalid signature received` in
   `webhookController.ts`), so a mismatched secret is silent until somebody reads
@@ -1188,7 +1240,7 @@ a store screenshot.**
     submission. **It becomes required the day IAP is added** (3.1.3(b), or the
     deferred RevenueCat item); then: the legal entity update, then the Paid
     Apps Agreement with its tax forms and a bank account, all the owner's.
-    **EXPIRY:** IAP enters the plan.
+    **EXPIRY:** IAP enters the plan. **EXPIRED 2026-11-25:** see "NOW 2026-12-23".
 - **ATT is moot for the product, not for the binary.** App Tracking
   Transparency was on this list only for ads, and ads left the plan on
   2026-09-23. But `Info.plist` carries `NSUserTrackingUsageDescription` since
